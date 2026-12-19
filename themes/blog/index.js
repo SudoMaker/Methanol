@@ -26,7 +26,7 @@ import { createHeadings } from './src/heading.jsx'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
 
-export default () => {
+export default ({ stylesheet = 'style' } = {}) => {
 	return {
 		root: __dirname,
 		sources: {
@@ -35,6 +35,6 @@ export default () => {
 		components: {
 			...createHeadings()
 		},
-		template: PAGE_TEMPLATE
+		template: (props) => PAGE_TEMPLATE({ ...props, stylesheet })
 	}
 }

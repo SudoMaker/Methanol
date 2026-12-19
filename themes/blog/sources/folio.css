@@ -1,0 +1,82 @@
+@import './editions.css';
+
+:root {
+	--bg: light-dark(#fcf9f0, #201d1a);
+	--text: light-dark(#26211b, #fff7e4);
+	--text-muted: light-dark(#665e55, #c8bfb2);
+	--primary: light-dark(#a8311f, #ff977e);
+	--max-width: 69rem;
+	--book: 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
+}
+.blog-header { margin: 0; padding: 2.25rem 0 0; }
+.header-container { flex-direction: column; gap: 1.6rem; }
+.blog-logo {
+	font: 700 4rem/1.1 var(--book);
+	letter-spacing: -.04em;
+	text-wrap: balance;
+	text-align: center;
+	overflow-wrap: anywhere;
+	max-width: 100%;
+}
+.header-actions {
+	width: 100%;
+	justify-content: center;
+	border-block: 3px double var(--text);
+	padding: .5rem 0;
+}
+.blog-nav { gap: 1.75rem; }
+.blog-nav a, .search-box { font-size: .85rem; letter-spacing: .025em; }
+.header-actions .search { order: 1; }
+.home-intro {
+	font: italic 1.3rem/1.5 var(--book);
+	color: var(--text-muted);
+	text-align: center;
+	max-width: 42rem;
+	margin: 1.75rem auto 2.25rem;
+}
+.post-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 3rem; }
+.post-item { border-top: 1px solid var(--border); padding: 1.6rem 0 2.25rem; gap: .85rem; }
+.post-item-title, .post-title, .post-body :is(h2, h3) { font-family: var(--book); }
+.post-item-title { font-size: 2.1rem; line-height: 1.12; font-weight: 500; }
+.post-meta { font-size: .79rem; letter-spacing: .02em; }
+.post-categories { color: var(--primary); font-weight: 600; }
+.post-excerpt, .post-body { font: 1.17rem/1.6 var(--book); }
+.home-container .post-item:first-child {
+	grid-column: 1 / -1;
+	align-items: center;
+	text-align: center;
+	padding: 2.4rem 0 2.8rem;
+	border-top-color: var(--text);
+}
+.home-container .post-item:first-child::before {
+	content: '';
+	width: 2rem;
+	height: 2rem;
+	background: url('./floret.svg') center/contain no-repeat;
+	margin-bottom: .35rem;
+}
+.home-container .post-item:first-child .post-item-title {
+	max-width: 21ch;
+	font-size: 3.55rem;
+	letter-spacing: -.035em;
+	text-wrap: balance;
+}
+.home-container .post-item:first-child .post-excerpt { max-width: 54ch; text-wrap: balance; -webkit-line-clamp: 4; }
+.post-title { font-size: 3.4rem; font-weight: 500; line-height: 1.1; }
+.post-header { text-align: center; padding-block: 2.5rem 1.75rem; }
+.categories-container .post-header { text-align: left; }
+.post-body { font-size: 1.25rem; line-height: 1.72; }
+@media (max-width: 48rem) {
+	.blog-header { padding-top: 1rem; }
+	.header-container { flex-direction: row; gap: .75rem; padding-bottom: .75rem; border-bottom: 3px double; }
+	.header-actions { border: none; width: auto; padding: 0; }
+	.header-actions .search { order: 0; }
+	.blog-logo { font-size: 1.8rem; text-align: left; white-space: nowrap; }
+	.blog-nav { gap: 0; }
+	.home-intro { margin: 1.5rem auto; font-size: 1.15rem; }
+	.post-list { grid-template-columns: minmax(0, 1fr); }
+	.post-item-title { font-size: 1.75rem; }
+	.post-title, .home-container .post-item:first-child .post-item-title { font-size: 2.35rem; }
+	.home-container .post-item:first-child { padding-block: 1.75rem; }
+	.post-body { font-size: 1.125rem; }
+}

@@ -18,11 +18,17 @@
  * under the License.
  */
 
-const pad = (value) => String(value).padStart(2, '0')
+// Date-only frontmatter represents midnight UTC. Keep the same day after hydration.
+const formatter = new Intl.DateTimeFormat('ja-JP', {
+	year: 'numeric',
+	month: '2-digit',
+	day: '2-digit',
+	timeZone: 'UTC'
+})
 
 export const formatDate = (value) => {
 	if (!value) return ''
 	const date = value instanceof Date ? value : new Date(value)
 	if (Number.isNaN(date.valueOf())) return ''
-	return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())}`
+	return formatter.format(date)
 }

@@ -1,6 +1,6 @@
 # Blog Theme
 
-A blog theme for Methanol.
+The `blog`, `folio`, `ledger` and `nocturne` themes use the same posts and archive pages. Choose a layout with `--theme` or the `theme` config option.
 
 ## Features
 
@@ -25,10 +25,27 @@ export default () => ({
 })
 ```
 
+## Writing a post
+
+Put the introduction in `pages/index.mdx`. A post in `pages/notes/map.mdx` belongs to the `notes` collection. The theme uses the frontmatter title as the headline.
+
+```mdx
+---
+title: Drawing a map
+date: 2026-09-28
+categories: [Design, Travel]
+excerpt: How I choose which landmarks to include.
+---
+
+I start with a pencil sketch of the route.
+```
+
+The archive lists the latest ten posts first. Dates display in UTC. Readers can filter by category or top-level directory and share the resulting URL. Hidden pages, descendants of hidden directories and pages in the navigation are omitted from the archive.
+
 ## Structure
 
 - `src/page.jsx`: main layout template
-- `pages/`: theme pages (including special pages like `_404.mdx` and `offline.mdx` when present)
+- `pages/`: theme pages including `404.mdx` and `offline.mdx`
 - `components/`: theme components used by MDX
 - `public/`: theme static assets
 - `sources/`: theme source mappings (used by `theme.sources`)

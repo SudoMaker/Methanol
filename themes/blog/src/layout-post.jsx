@@ -18,11 +18,13 @@
  * under the License.
  */
 
+import { formatDate } from './date-utils.js'
+
 export const LayoutPost = ({ PageContent, title, page }) => {
 	return (
 		<article class="post-content">
 			<header class="post-header">
-				{page.frontmatter.date && <div class="post-meta">{new Date(page.frontmatter.date).toLocaleDateString()}</div>}
+				{page.frontmatter.date && <div class="post-meta">{formatDate(page.frontmatter.date)}</div>}
 				<h1 class="post-title">{title}</h1>
 				{page.frontmatter.categories && (
 					<div class="post-meta">
@@ -32,7 +34,7 @@ export const LayoutPost = ({ PageContent, title, page }) => {
 					</div>
 				)}
 			</header>
-			<div class="post-body">
+			<div class="post-body" data-pagefind-body="">
 				<PageContent />
 			</div>
 		</article>

@@ -1,0 +1,75 @@
+@import './editions.css';
+
+:root {
+	color-scheme: dark;
+	--bg: #131525;
+	--bg-soft: #21243c;
+	--text: #fbf5ed;
+	--text-muted: #b1b5cf;
+	--primary: #ffc59b;
+	--max-width: 54rem;
+	--serif: Georgia, 'Times New Roman', serif;
+}
+.blog-header {
+	padding: 1.5rem 0;
+	background: #1b1d33;
+	margin: 0 0 3.5rem;
+}
+.header-container { gap: .75rem; }
+.blog-logo { font: italic 1.55rem/1.4 var(--serif); }
+.blog-nav a[aria-current] { text-decoration: none; }
+.layout:has(.home-container) .blog-header {
+	background: #1b1d33 url('./night.svg') center bottom / max(80rem, 100%) auto no-repeat;
+	padding-bottom: 6.5rem;
+	margin-bottom: 1.5rem;
+}
+.layout:has(.home-container) .header-container { flex-direction: column-reverse; gap: 4rem; }
+.layout:has(.home-container) .blog-logo {
+	font-size: 3.75rem;
+	line-height: 1.18;
+	max-width: 100%;
+	white-space: normal;
+	text-align: center;
+	letter-spacing: -.035em;
+	overflow-wrap: anywhere;
+	text-wrap: balance;
+}
+.home-intro {
+	max-width: 50ch;
+	margin: 0 auto 2.75rem;
+	color: var(--text-muted);
+	font: 1.2rem/1.55 var(--serif);
+	text-align: center;
+	text-wrap: balance;
+}
+.post-item {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 7rem;
+	align-items: baseline;
+	column-gap: 2rem;
+	padding-block: 1.7rem;
+	border-top: 1px solid var(--border);
+}
+.post-meta { font-weight: 400; }
+.post-item .post-meta { grid-area: 1 / 2 / 3 / 3; text-align: right; }
+.post-categories { display: block; margin: .35rem 0 0; }
+.post-item-title, .post-title { font: 400 2rem/1.22 var(--serif); letter-spacing: -.025em; }
+.post-excerpt { font-size: .975rem; }
+.post-item-title a { transition: color .2s; }
+.post-title { font-size: 3rem; }
+.post-body { font: 1.2rem/1.8 var(--serif); color: #e2e1eb; }
+.post-body :is(h2, h3) { color: var(--text); font-weight: 500; }
+@media (max-width: 48rem) {
+	.blog-header { padding-top: 1rem; margin-bottom: 2rem; }
+	.layout:has(.home-container) .header-container { gap: 1rem; }
+	.layout:has(.home-container) .header-actions { align-self: flex-end; }
+	.layout:has(.home-container) .blog-logo { font-size: 2.5rem; }
+	.layout:has(.home-container) .blog-header { background-size: 58rem auto; padding-bottom: 5rem; }
+	.header-actions .blog-nav { top: 3.5rem; }
+	.post-item { display: flex; padding-block: 1.5rem; }
+	.post-item .post-meta { text-align: left; }
+	.post-categories { display: inline; margin-left: .85rem; }
+	.post-item-title { font-size: 1.65rem; }
+	.post-title { font-size: 2.35rem; }
+	.post-body { font-size: 1.125rem; }
+}

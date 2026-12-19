@@ -19,22 +19,20 @@
  */
 
 import { DOCTYPE_HTML } from 'methanol'
-import { LayoutHome } from './layout-home.jsx'
-import { LayoutCategories } from './layout-categories.jsx'
-import { LayoutCollections } from './layout-collections.jsx'
+import { LayoutArchive } from './layout-archive.jsx'
 import { LayoutPost } from './layout-post.jsx'
 
-const Header = ({ siteName, navLinks, components, pagefindOptions, rssHref, feedLabel }) => {
+const Header = ({ siteName, home, current, navLinks, components, pagefindOptions, rssHref, feedLabel }) => {
 	const { ThemeSearchBox } = components || {}
 	return (
 		<header class="blog-header">
 			<div class="container header-container">
-				<a href="/" class="blog-logo">
+				<a href={home} class="blog-logo">
 					{siteName}
 				</a>
 				<div class="header-actions">
-					{ThemeSearchBox && <ThemeSearchBox options={pagefindOptions} />}
-					<input type="checkbox" id="nav-toggle" class="nav-toggle" />
+					{ThemeSearchBox && <ThemeSearchBox options={pagefindOptions} placeholder="Search posts" />}
+					<input type="checkbox" id="nav-toggle" class="nav-toggle" aria-label="Navigation menu" />
 					<label for="nav-toggle" class="nav-toggle-label">
 						<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 							<line x1="3" y1="12" x2="21" y2="12"></line>
@@ -43,9 +41,9 @@ const Header = ({ siteName, navLinks, components, pagefindOptions, rssHref, feed
 						</svg>
 					</label>
 
-					<nav class="blog-nav">
-						{navLinks.map((link, i) => (
-							<a key={i} href={link.href}>
+					<nav class="blog-nav" aria-label="Main">
+						{navLinks.map((link) => (
+							<a href={link.href} aria-current={current === link.href ? 'page' : null}>
 								{link.label}
 							</a>
 						))}
@@ -85,13 +83,13 @@ const Footer = ({ siteName, owner }) => (
 	</footer>
 )
 
-const PAGE_TEMPLATE = ({ PageContent, ExtraHead, components, ctx, withBase }) => {
+const PAGE_TEMPLATE = ({ PageContent, ExtraHead, components, ctx, withBase, stylesheet }) => {
 	const page = ctx.page
 	const siteName = ctx.site.name || 'Methanol Blog'
 	const siteOwner = ctx.site.owner || null
 	const title = page.title || siteName
 
-	const isHome = page.routePath === '/'
+	const isArchive = ['/', '/categories', '/collections'].includes(page.routePath)
 
 	const navLinks = page.frontmatter?.navLinks ||
 		ctx.pagesByRoute.get('/')?.frontmatter?.navLinks ||
@@ -109,21 +107,6 @@ const PAGE_TEMPLATE = ({ PageContent, ExtraHead, components, ctx, withBase }) =>
 		return link
 	})
 
-	const currentRoutePath = page.routePath || '/'
-	const isCategoriesPage = page.routePath === '/categories'
-	const isCollectionsPage = page.routePath === '/collections'
-	const hiddenPrefixes = (ctx.pages || [])
-		.filter(
-			(entry) =>
-				entry.isIndex &&
-				entry.hidden &&
-				entry.routePath &&
-				entry.routePath !== '/' &&
-				entry.routePath !== '/404' &&
-				entry.routePath !== '/offline'
-		)
-		.map((entry) => (entry.routePath.endsWith('/') ? entry.routePath : `${entry.routePath}/`))
-
 	const pagefindEnabled = ctx.site.pagefind?.enabled !== false
 	const pagefindOptions = ctx.site.pagefind?.options || null
 	const feedInfo = ctx.site.feed
@@ -133,20 +116,22 @@ const PAGE_TEMPLATE = ({ PageContent, ExtraHead, components, ctx, withBase }) =>
 	return (
 		<>
 			{DOCTYPE_HTML}
-			<html lang="en">
+			<html lang={page.frontmatter.langCode || ctx.language?.code || 'en'}>
 				<head>
 					<meta charset="UTF-8" />
 					<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 					<title>
 						{title} | {siteName}
 					</title>
-					<link rel="stylesheet" href="/.methanol_theme_blog/style.css" />
+					<link rel="stylesheet" href={`/.methanol_theme_blog/${stylesheet}.css`} />
 					<ExtraHead />
 				</head>
 				<body>
 					<div class="layout">
 						<Header
 							siteName={siteName}
+							home={withBase('/')}
+							current={page.routeHref}
 							navLinks={resolvedNavLinks}
 							components={pagefindEnabled ? components : {}}
 							pagefindOptions={pagefindOptions}
@@ -154,36 +139,8 @@ const PAGE_TEMPLATE = ({ PageContent, ExtraHead, components, ctx, withBase }) =>
 							feedLabel={feedLabel}
 						/>
 						<main class="container main-content">
-							{isHome ? (
-								<LayoutHome
-									PageContent={PageContent}
-									pages={ctx.pages}
-									navLinks={navLinks}
-									components={components}
-									currentRoutePath={currentRoutePath}
-									hiddenPrefixes={hiddenPrefixes}
-								/>
-							) : isCategoriesPage ? (
-								<LayoutCategories
-									PageContent={PageContent}
-									title={title}
-									pages={ctx.pages}
-									navLinks={navLinks}
-									components={components}
-									currentRoutePath={currentRoutePath}
-									hiddenPrefixes={hiddenPrefixes}
-								/>
-							) : isCollectionsPage ? (
-								<LayoutCollections
-									PageContent={PageContent}
-									title={title}
-									pages={ctx.pages}
-									pagesByRoute={ctx.pagesByRoute}
-									navLinks={navLinks}
-									components={components}
-									currentRoutePath={currentRoutePath}
-									hiddenPrefixes={hiddenPrefixes}
-								/>
+							{isArchive ? (
+								<LayoutArchive PageContent={PageContent} ctx={ctx} navLinks={resolvedNavLinks} components={components} />
 							) : (
 								<LayoutPost PageContent={PageContent} title={title} page={page} />
 							)}

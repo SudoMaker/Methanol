@@ -18,30 +18,12 @@
  * under the License.
  */
 
-import { extractExcerpt } from 'methanol'
-
-const isBlogPost = (page) => {
-	if (!page || page.hidden || page.hiddenByParents) return false
-	const href = page.routeHref
-	if (!href) return false
-	if (href === '/' || href === '/404' || href === '/offline') return false
-	if (href.startsWith('/.methanol')) return false
-	return true
-}
-
-export const filterBlogPosts = (pages, navLinks = [], options = {}) => {
-	const excluded = new Set((navLinks || []).map((link) => link?.href).filter(Boolean))
-	const list = (pages || []).filter((page) => isBlogPost(page) && !excluded.has(page.routeHref))
-	const { currentRoutePath, hiddenPrefixes } = options || {}
-	const activeRoute = typeof currentRoutePath === 'string' ? currentRoutePath : ''
-	const hiddenScopes = Array.isArray(hiddenPrefixes) ? hiddenPrefixes.filter(Boolean) : []
-	const filtered = hiddenScopes.length
-		? list.filter((page) => {
-				const hiddenScope = hiddenScopes.find((prefix) => page.routePath?.startsWith(prefix))
-				if (!hiddenScope) return true
-				return activeRoute.startsWith(hiddenScope)
-			})
-		: list
+export const filterBlogPosts = (pages, navLinks = []) => {
+	const excluded = new Set(navLinks.map((link) => link.href))
+	const filtered = pages.filter((page) =>
+		!page.hidden && !page.hiddenByParents && !excluded.has(page.routeHref) &&
+		!['/', '/404', '/offline'].includes(page.routePath) && !page.routePath.startsWith('/.methanol')
+	)
 	filtered.sort((a, b) => {
 		const dateA = new Date(a.frontmatter?.date || a.stats?.createdAt || 0)
 		const dateB = new Date(b.frontmatter?.date || b.stats?.createdAt || 0)
@@ -50,22 +32,7 @@ export const filterBlogPosts = (pages, navLinks = [], options = {}) => {
 	return filtered
 }
 
-export const getExcerpt = (page) => extractExcerpt(page)
-
-export const getCollection = (page) => {
-	if (!page?.dir) return null
-	return page.dir.split('/')[0]
-}
-
-export const mapStaticPosts = (posts = []) =>
-	posts.map((page) => ({
-		title: page.title,
-		routeHref: page.routeHref,
-		frontmatter: page.frontmatter || {},
-		stats: page.stats || {},
-		excerpt: getExcerpt(page),
-		collection: getCollection(page)
-	}))
+export const getCollection = (page) => page.collection || page.dir?.split('/')[0] || null
 
 export const collectCategories = (posts = []) =>
 	Array.from(
@@ -78,16 +45,11 @@ export const collectCategories = (posts = []) =>
 	).sort()
 
 export const collectCollectionTitles = (posts = [], pagesByRoute = new Map()) => {
-	const collectionTitles = {}
-	for (const collection of new Set(posts.map((p) => p.collection).filter(Boolean))) {
+	const collectionTitles = Object.create(null)
+	for (const collection of new Set(posts.map(getCollection).filter(Boolean))) {
 		const routePath = `/${collection}/`
 		const entry = pagesByRoute?.get?.(routePath) || pagesByRoute?.get?.(`/${collection}`) || null
 		collectionTitles[collection] = entry?.title || collection
-	}
-	for (const key of Object.keys(collectionTitles).sort()) {
-		if (!collectionTitles[key]) {
-			collectionTitles[key] = key
-		}
 	}
 	return collectionTitles
 }

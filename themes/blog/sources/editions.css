@@ -1,0 +1,57 @@
+@import './style.css';
+
+:root {
+	--primary-soft: color-mix(in srgb, var(--primary) 11%, var(--bg));
+	--selection-bg: color-mix(in srgb, var(--primary) 25%, transparent);
+	--border: color-mix(in srgb, var(--text) 17%, var(--bg));
+	--bg-soft: color-mix(in srgb, var(--text) 6%, var(--bg));
+}
+html { scroll-padding-top: 5rem; }
+.blog-header { position: relative; z-index: 1; border: none; }
+.header-actions .rss-link { width: 1.75rem; height: 1.75rem; }
+.header-actions .rss-link svg { width: 1rem; }
+.header-actions { gap: 1.5rem; }
+.search-box { min-width: 0; padding: 0; min-height: 2rem; }
+.search-box kbd { display: none; }
+.blog-nav a, .search-box { font-size: .9rem; }
+.home-intro { text-wrap: pretty; }
+.home-intro > :first-child { margin-top: 0; }
+.home-intro > :last-child { margin-bottom: 0; }
+.post-list { gap: 0; }
+.post-item { position: relative; }
+.post-item-title, .post-title { text-wrap: balance; }
+.post-item-title a::after { position: absolute; inset: 0; content: ''; }
+.post-item-title a:focus-visible::after { outline: 2px solid var(--primary); outline-offset: .2rem; }
+.post-item-title a:focus-visible { outline: none; }
+.post-meta { line-height: 1.5; font-size: .8125rem; }
+.post-categories { color: var(--primary); }
+.post-excerpt { margin: 0; font-size: 1rem; }
+.category-list { gap: .25rem; margin: 1rem 0 2rem; }
+.category-tag, .load-more-btn {
+	border-radius: .2rem;
+	padding: .45rem .8rem;
+	background: transparent;
+	border: 0;
+	box-shadow: none;
+}
+.category-tag:is(:hover, .active), .load-more-btn:hover {
+	color: var(--primary);
+	background: var(--primary-soft);
+	box-shadow: none;
+}
+.load-more-btn { color: var(--primary); text-decoration: underline; text-underline-offset: .25em; }
+.pagination-container { margin-top: 2rem; }
+.post-body { font-size: 1.125rem; }
+.post-header { margin-bottom: 1.5rem; padding-bottom: 1rem; }
+.post-body h2 { margin-top: 1.75em; }
+.post-body pre { white-space: pre; }
+.blog-footer { border: none; margin: 0; padding: 3.5rem 0 2rem; font-size: .8125rem; }
+.blog-footer a[href*='methanol'] { font-weight: 500; text-decoration-thickness: 1px; }
+@media (max-width: 48rem) {
+	:root { --container-px: 1.25rem; }
+	.header-actions { gap: .85rem; }
+	.search-box span { display: none; }
+	.search-box { width: 2rem; justify-content: center; }
+	.blog-nav { align-items: stretch; }
+	.header-actions .rss-link { width: auto; height: auto; }
+}
