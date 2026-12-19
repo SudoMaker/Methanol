@@ -404,6 +404,11 @@ export const applyConfig = async (config, mode) => {
 
 	state.SOURCES = normalizeSources(state.USER_THEME.sources, themeRoot)
 	state.USER_RSBUILD_CONFIG = config.rsbuild || null
+	const navigation = cli.argv.navigation ?? config.navigation ?? 'static'
+	if (!['static', 'hybrid', 'app'].includes(navigation)) {
+		throw new Error('navigation must be "static", "hybrid" or "app"')
+	}
+	state.NAVIGATION = navigation
 	state.REFUI_COMPILER_MODE = config.refuiCompiler ?? 'template'
 	if (!['template', 'ops', 'preserve'].includes(state.REFUI_COMPILER_MODE)) {
 		throw new Error('refuiCompiler must be "template", "ops" or "preserve"')
@@ -610,6 +615,7 @@ export const createSite = () => {
 		publicDir: state.STATIC_DIR,
 		distDir: state.DIST_DIR,
 		mode: state.CURRENT_MODE,
+		navigation: state.NAVIGATION,
 		pagefind: {
 			enabled: state.PAGEFIND_ENABLED,
 			options: state.PAGEFIND_OPTIONS || null,

@@ -19,7 +19,7 @@
  */
 
 import { existsSync } from 'fs'
-import { readFile } from 'fs/promises'
+import { readFile, stat } from 'fs/promises'
 import { resolve } from 'node:path'
 import { containsPath } from './files.js'
 import { requestPath, routesForRequest, htmlFileForRoute } from './routes.js'
@@ -27,33 +27,41 @@ import { createRsbuild, mergeRsbuildConfig } from '@rsbuild/core'
 import { state, cli } from './state.js'
 import { resolveBasePrefix, resolveUserRsbuildConfig } from './config.js'
 
-const createRoutingMiddleware = (distDir, notFoundPath) => {
-	let cachedHtml = null
-	const loadNotFoundHtml = async () => {
-		if (!existsSync(notFoundPath)) return null
-		if (cachedHtml != null) return cachedHtml
-		cachedHtml = await readFile(notFoundPath, 'utf-8')
-		return cachedHtml
-	}
+const createRoutingMiddleware = (distDir) => {
 	const basePrefix = resolveBasePrefix()
 
 	return async (req, res, next) => {
-		if (!req.url || req.method !== 'GET') return next()
+		if (!req.url || (req.method !== 'GET' && req.method !== 'HEAD')) return next()
 		const accept = req.headers.accept || ''
 		const pathname = requestPath(req.url, basePrefix)
 		if (!pathname) return next()
-		if (pathname.includes('.') && !pathname.endsWith('.html')) return next()
-		if (!pathname.endsWith('.html') && !accept.includes('text/html')) return next()
+		const wantsHtml = pathname.endsWith('.html') || accept.includes('text/html')
+		if (!wantsHtml && !accept.includes('*/*')) return next()
+		const exact = resolve(distDir, pathname.slice(1))
+		if (!containsPath(distDir, exact)) return next()
+		const file = await stat(exact).catch(() => null)
+		if (file?.isFile()) return next()
 
+		// Preview can run without the site's config and across rebuilds.
 		for (const route of routesForRequest(pathname)) {
 			const candidate = resolve(distDir, htmlFileForRoute(route))
-			if (containsPath(distDir, candidate) && existsSync(candidate)) return next()
+			if (!containsPath(distDir, candidate)) return next()
+			if (existsSync(candidate)) return next()
+			if (existsSync(candidate + '.bin')) {
+				// Let Rsbuild serve the shell with its usual ETag and compression.
+				req.url = basePrefix + '/index.html'
+				return next()
+			}
 		}
-		const html = await loadNotFoundHtml()
-		if (!html) return next()
+		if (!wantsHtml) return next()
+		const notFound = resolve(distDir, '404.html')
+		const app = !existsSync(notFound) && existsSync(notFound + '.bin')
+		if (!app && pathname.includes('.') && !pathname.endsWith('.html')) return next()
+		const fallback = app ? resolve(distDir, 'index.html') : notFound
+		if (!existsSync(fallback)) return next()
 		res.statusCode = 404
-		res.setHeader('Content-Type', 'text/html')
-		res.end(html)
+		res.setHeader('Content-Type', 'text/html; charset=utf-8')
+		res.end(await readFile(fallback))
 	}
 }
 
@@ -65,7 +73,6 @@ export const runRsbuildPreview = async () => {
 		console.error('Run a production build before previewing.')
 		process.exit(1)
 	}
-	const notFoundPath = resolve(distDir, '404.html')
 	const printUrls = ({ urls }) => urls.map((url) => new URL(state.BUILD_BASE || '/', url).href)
 	const baseConfig = {
 		root: state.PAGES_DIR,
@@ -77,7 +84,7 @@ export const runRsbuildPreview = async () => {
 			publicDir: false,
 			printUrls,
 			setup: ({ server }) => {
-				server.middlewares.use(createRoutingMiddleware(distDir, notFoundPath))
+				server.middlewares.use(createRoutingMiddleware(distDir))
 			}
 		}
 	}

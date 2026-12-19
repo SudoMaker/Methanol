@@ -152,6 +152,10 @@ const withCommonOptions = (y) =>
 			type: 'boolean',
 			default: undefined
 		})
+		.option('navigation', {
+			describe: 'Production page navigation',
+			choices: ['static', 'hybrid', 'app']
+		})
 		.option('pwa', {
 			describe: 'Enable or disable PWA support',
 			type: 'boolean',
@@ -223,6 +227,7 @@ export const state = {
 	USER_SITE: null,
 	USER_RSBUILD_CONFIG: null,
 	REFUI_COMPILER_MODE: 'template',
+	NAVIGATION: 'static',
 	USER_MDX_CONFIG: null,
 	USER_ASSETS_DIR: null,
 	THEME_ASSETS_DIR: null,

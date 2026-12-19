@@ -25,7 +25,7 @@ import { containsPath, hashMd5 } from './files.js'
 import chokidar from 'chokidar'
 import fg from 'fast-glob'
 import { state } from './state.js'
-import { resolveUserRsbuildConfig, resolveBasePrefix } from './config.js'
+import { resolveUserRsbuildConfig, resolveBasePrefix, withBase } from './config.js'
 import {
 	registerSiteComponents,
 	buildComponentEntry,
@@ -128,6 +128,12 @@ export const runRsbuildDev = async () => {
 	const devBasePrefix = resolveBasePrefix()
 	await preparePublicAssets()
 	const { rsbuild, virtualModules } = await createSiteBundler(initialEntries.sourceEntries, userConfig, {
+		get pageScripts() {
+			if (state.NAVIGATION === 'static') return []
+			return currentEntries.records
+				.filter(record => record.kind === 'script' && containsPath(state.PAGES_DIR, record.fsPath))
+				.map(record => withBase(record.publicPath))
+		},
 		setup({ server }) {
 			server.middlewares.use((req, res, next) =>
 				handleHtmlRequest ? handleHtmlRequest(req, res, next) : next()

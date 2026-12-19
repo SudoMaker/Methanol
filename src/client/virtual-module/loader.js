@@ -18,10 +18,12 @@
  * under the License.
  */
 
+import { collectDisposers } from 'refui'
+
 export function init(registry, R) {
 	if (!registry) return
 
-	async function $$rfrm(key, id, props, target = document.currentScript) {
+	async function $$rfrm(key, id, props, target = document.currentScript, owner) {
 		const loader = registry[key]
 
 		if (!loader) {
@@ -30,6 +32,7 @@ export function init(registry, R) {
 		}
 
 		const renderer = (await loader()).default
+		if (!target.isConnected) return
 
 		if (!renderer) {
 			if (process.env.NODE_ENV !== 'production') {
@@ -86,9 +89,15 @@ export function init(registry, R) {
 
 		const idStr = id.toString(16)
 
+		const render = (...children) => {
+			if (!owner) return R.c(renderer, props, ...children)
+			let output
+			owner.push(collectDisposers(() => { output = R.c(renderer, props, ...children) }))
+			return output
+		}
 		const anchor = findRewindAnchor(target, idStr)
 		if (!anchor || !anchor.parentNode) {
-			target.replaceWith(R.c(renderer, props))
+			target.replaceWith(render())
 			return
 		}
 
@@ -97,11 +106,12 @@ export function init(registry, R) {
 		range.setEndBefore(target)
 		const between = range.extractContents()
 		const children = collectChildren(between, idStr)
-		const rendered = R.c(renderer, props, ...children)
+		const rendered = render(...children)
 		target.replaceWith(rendered)
 		anchor.remove()
 	}
 
+	if (__METHANOL_NAVIGATION__) return $$rfrm
 	let loaded = []
 	if (window.$$rfrm) {
 		loaded = window.$$rfrm.$$loaded

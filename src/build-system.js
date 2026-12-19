@@ -18,7 +18,7 @@
  * under the License.
  */
 
-import { cp, mkdir, readFile, rm } from 'node:fs/promises'
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { state, cli } from './state.js'
 import { resolveUserRsbuildConfig } from './config.js'
@@ -28,6 +28,7 @@ import { createBuildWorkers } from './workers/build-pool.js'
 import { createStageLogger } from './stage-logger.js'
 import { preparePublicAssets } from './public-assets.js'
 import { stageHtml, scanHtmlEntries, writeHtmlEntry } from './html/build-html.js'
+import { writeAppShell } from './html/app.js'
 import { createRewriteResources } from './html/worker-html.js'
 import { runRsbuildBuild } from './bundle.js'
 import { runPagefind } from './pagefind.js'
@@ -42,6 +43,8 @@ export const buildSite = async (runHooks) => {
 	const pagesContext = await buildPagesContext()
 	state.PAGES_CONTEXT = pagesContext
 	const { pagesAll: pages, htmlByRoute } = pagesContext
+	const app = state.NAVIGATION === 'app'
+	if (app && htmlByRoute.has('/')) throw new Error('App mode reserves index.html for the shell. Use an MDX or Markdown homepage.')
 	const htmlStageDir = state.INTERMEDIATE_DIR || resolve(state.PAGES_DIR, '.methanol/html')
 	await rm(htmlStageDir, { recursive: true, force: true })
 	await rm(resolve(state.PAGES_DIR, '.methanol/inline'), { recursive: true, force: true })
@@ -63,7 +66,7 @@ export const buildSite = async (runHooks) => {
 
 		const feedPages = state.RSS_ENABLED ? selectFeedPages(pagesContext.pages, state.RSS_OPTIONS || {}) : []
 		const scans = []
-		await stage('Rendering pages', onProgress => pool.render(updates, {
+		await stage(app ? 'Rendering article regions' : 'Rendering pages', onProgress => pool.render(updates, {
 			htmlStageDir,
 			feedPaths: new Set(feedPages.map(page => page.path)),
 			onProgress,
@@ -95,7 +98,16 @@ export const buildSite = async (runHooks) => {
 		}
 
 		const resources = createRewriteResources(manifest, inputs)
-		await stage('Rewriting HTML', onProgress => pool.rewrite(resources, onProgress))
+		const fragments = await stage(app ? 'Writing articles' : 'Rewriting HTML', onProgress => pool.rewrite(resources, onProgress))
+		const shared = new Map()
+		for (const result of fragments) {
+			for (const [name, html] of result) shared.set(name, html)
+		}
+		if (shared.size) {
+			await mkdir(resolve(state.DIST_DIR, 'assets/navigation'), { recursive: true })
+			for (const [name, html] of shared) await writeFile(resolve(state.DIST_DIR, name), html)
+		}
+		if (app) await writeAppShell(pagesContext, inputs, resources)
 		for (const entry of staticEntries) await writeHtmlEntry(entry, resources)
 		await runHooks('postWrite', pagesContext)
 	} finally {
@@ -103,7 +115,7 @@ export const buildSite = async (runHooks) => {
 	}
 
 	await stage('Finalizing build', () => runHooks('finalize', pagesContext))
-	if (state.PAGEFIND_ENABLED) await runPagefind()
+	if (state.PAGEFIND_ENABLED) await runPagefind(pagesContext)
 	if (state.RSS_ENABLED) await generateRssFeed(pagesContext, rssContent)
 	if (state.PWA_ENABLED) {
 		const options = { distDir: state.DIST_DIR, options: state.PWA_OPTIONS }

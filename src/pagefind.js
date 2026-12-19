@@ -18,32 +18,39 @@
  * under the License.
  */
 
-import { access } from 'fs/promises'
+import { access, readFile } from 'fs/promises'
 import { constants } from 'fs'
-import { join, delimiter } from 'path'
+import { join, delimiter, dirname, resolve } from 'path'
 import { spawn } from 'child_process'
+import { pathToFileURL } from 'node:url'
+import { gunzipSync } from 'node:zlib'
+import { rspack } from '@rsbuild/core'
+import picomatch from 'picomatch'
+import { createArticleCache } from './client/article-cache.js'
+import { expandArticle } from './client/article.js'
+import { mapConcurrent } from './files.js'
+import { htmlFileForRoute } from './routes.js'
 import { state, cli } from './state.js'
 import { createStageLogger } from './stage-logger.js'
 import { logger } from './logger.js'
 
-const resolveLocalPagefindRunner = async () => {
-	const candidates = [
-		join(state.PROJECT_ROOT, 'node_modules', 'pagefind', 'lib', 'runner', 'bin.cjs'),
-		join(state.ROOT_DIR, 'node_modules', 'pagefind', 'lib', 'runner', 'bin.cjs')
-	]
-	for (const candidate of candidates) {
-		try {
-			await access(candidate, constants.R_OK)
-			return { command: process.execPath, args: [candidate] }
-		} catch {}
+// Pagefind exposes its Node API under the ESM import condition only. Use
+// the site's package for both the CLI and the in-memory indexer.
+const resolvePagefind = () => {
+	const resolver = new rspack.experiments.resolver.ResolverFactory({ conditionNames: ['node', 'import'] })
+	for (const root of new Set([dirname(state.PAGES_DIR), state.ROOT_DIR, state.PROJECT_ROOT])) {
+		const { path } = resolver.sync(root, 'pagefind')
+		if (path) return path
 	}
-	return null
 }
 
-const resolvePagefindBin = async () => {
-	const localRunner = await resolveLocalPagefindRunner()
-	if (localRunner) {
-		return localRunner
+const resolvePagefindBin = async (entry) => {
+	if (entry) {
+		const runner = join(dirname(entry), 'runner', 'bin.cjs')
+		try {
+			await access(runner, constants.R_OK)
+			return { command: process.execPath, args: [runner] }
+		} catch {}
 	}
 
 	const binName = process.platform === 'win32' ? 'pagefind.cmd' : 'pagefind'
@@ -110,9 +117,44 @@ const runCommand = (command, args, options) =>
 		child.on('error', () => resolve(false))
 	})
 
-export const runPagefind = async () => {
-	const bin = await resolvePagefindBin()
-	if (!bin) {
+const indexArticles = async (entry, { pagesAll, htmlByRoute }) => {
+	const pagefind = await import(pathToFileURL(entry).href)
+	const { outputPath, outputSubdir = 'pagefind', glob, ...options } = state.PAGEFIND_BUILD || {}
+	const matches = glob && picomatch(glob)
+	const layouts = createArticleCache(file => readFile(join(state.DIST_DIR, file), 'utf8'))
+	const routes = [...pagesAll.map(page => page.routePath), ...htmlByRoute.keys()]
+	const { index, errors } = await pagefind.createIndex(options)
+	if (errors.length) throw new Error(errors.join('\n'))
+	try {
+		// Let Pagefind parse the same markup as the browser, including language,
+		// section metadata and body selectors. Keep only a few articles in flight.
+		await mapConcurrent(routes, 4, async route => {
+			const filename = htmlFileForRoute(route)
+			if (matches && !matches(filename)) return
+			const file = join(state.DIST_DIR, filename)
+			const content = htmlByRoute.has(route)
+				? await readFile(file, 'utf8')
+				: await expandArticle(JSON.parse(gunzipSync(await readFile(file + '.bin'))), '', layouts)
+			// Pagefind adds the site's base path when resolving results in the browser.
+			const url = options.keepIndexUrl && route.endsWith('/') ? route + 'index.html' : route
+			const { errors } = await index.addHTMLFile({ url, content })
+			if (errors.length) throw new Error(`Pagefind (${route}): ${errors.join('\n')}`)
+		})
+		const result = await index.writeFiles({
+			outputPath: outputPath ? resolve(state.PROJECT_ROOT, outputPath) : join(state.DIST_DIR, outputSubdir)
+		})
+		if (result.errors.length) throw new Error(result.errors.join('\n'))
+	} finally {
+		await index.deleteIndex()
+	}
+}
+
+export const runPagefind = async (pagesContext) => {
+	const entry = resolvePagefind()
+	const app = state.NAVIGATION === 'app'
+	if (app && !entry) throw new Error('App search requires the pagefind Node package in the site project.')
+	const bin = app ? null : await resolvePagefindBin(entry)
+	if (!app && !bin) {
 		logger.warn('Pagefind not found; skipping search indexing.')
 		return false
 	}
@@ -124,6 +166,11 @@ export const runPagefind = async () => {
 		logger.info('Running Pagefind search indexing...')
 	}
 
+	if (app) {
+		await indexArticles(entry, pagesContext)
+		stageLogger.end(token)
+		return true
+	}
 	const extraArgs = buildArgsFromOptions(state.PAGEFIND_BUILD)
 	const ok = await runCommand(bin.command, [...bin.args, '--site', state.DIST_DIR, ...extraArgs], {
 		cwd: state.PROJECT_ROOT,

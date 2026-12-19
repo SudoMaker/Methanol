@@ -20,11 +20,12 @@
 
 import { createDOMRenderer } from 'refui/dom'
 import { defaults } from 'refui/browser'
-import { lazy } from 'refui'
 import { init } from 'methanol:loader'
-import { registry } from 'methanol:registry'
+import { registry, pageScripts } from 'methanol:registry'
+import { startNavigation } from '../navigation.js'
 import 'methanol:pwa-inject'
 
 const R = createDOMRenderer(defaults)
 
-init(registry, R)
+const hydrate = init(registry, R)
+if (__METHANOL_NAVIGATION__) startNavigation(hydrate, pageScripts)

@@ -22,6 +22,8 @@ import { rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { createRsbuild, mergeRsbuildConfig } from '@rsbuild/core'
 import { refui } from 'refui-compiler/rspack'
+import fg from 'fast-glob'
+import { appRouteRules } from './routes.js'
 import { state, cli } from './state.js'
 import { MethanolResolverPlugin, MethanolRefurbishPlugin, createMethanolVirtualModules } from './rsbuild-plugins.js'
 import { createAssetManifest, entryAssetsFromStats } from './asset-manifest.js'
@@ -30,8 +32,10 @@ import { hashMd5 } from './files.js'
 
 const makeInputKey = (prefix, value) => `${prefix}-${hashMd5(value).slice(0, 12)}`
 
-export const createSiteBundler = async (sourceEntries, userConfig, dev = null) => {
-	const virtualModules = createMethanolVirtualModules()
+export const createSiteBundler = async (sourceEntries, userConfig, dev = null, pageScripts) => {
+	const virtualModules = createMethanolVirtualModules(() => dev ? dev.pageScripts : pageScripts)
+	const app = !dev && state.NAVIGATION === 'app'
+	const publicFiles = app && state.STATIC_DIR ? await fg('**/*', { cwd: state.STATIC_DIR, onlyFiles: true }) : []
 	const publicDir = !state.STATIC_DIR
 		? false
 		: { name: state.STATIC_DIR, copyOnBuild: !dev, watch: false }
@@ -46,6 +50,11 @@ export const createSiteBundler = async (sourceEntries, userConfig, dev = null) =
 		root: state.PAGES_DIR,
 		logLevel: dev || cli.CLI_VERBOSE ? 'info' : 'error',
 		source: {
+			define: {
+				__METHANOL_NAVIGATION__: JSON.stringify(state.NAVIGATION !== 'static'),
+				__METHANOL_APP__: JSON.stringify(app),
+				__METHANOL_APP_RULES__: JSON.stringify(app ? appRouteRules(state.PAGES_CONTEXT, publicFiles) : null)
+			},
 			entry: sourceEntries,
 			include: sourceDirs
 		},
@@ -171,7 +180,7 @@ export const runRsbuildBuild = async (inputs, userConfig) => {
 			asyncChunks: false
 		}
 	}
-	const { rsbuild } = await createSiteBundler(sourceEntries, userConfig)
+	const { rsbuild } = await createSiteBundler(sourceEntries, userConfig, null, inputs.pageScripts)
 	const result = await rsbuild.build()
 	try {
 		const manifest = createAssetManifest({ entryRecords, stats: result.stats })

@@ -22,7 +22,7 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { normalizePath } from './path-utils.js'
 import { containsPath } from './files.js'
-import { splitUrlParts } from './html/utils.js'
+import { splitUrlParts, stripBasePrefix } from './html/utils.js'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { rspack } from '@rsbuild/core'
 import { state } from './state.js'
@@ -53,7 +53,6 @@ const sourcePaths = {
 const virtualPath = (key) => resolve(state.PAGES_DIR, virtualPaths[key])
 
 const virtualContents = {
-	registry: () => `export const registry = ${genRegistryScript()}`,
 	pages: () => {
 		const pages = state.PAGES_CONTEXT?.pages || []
 		return `export const pages = JSON.parse(${serializePagesIndex(pages)})\nexport default pages`
@@ -151,9 +150,17 @@ export class MethanolRefurbishPlugin {
 	}
 }
 
-export const createMethanolVirtualModules = () => {
+export const createMethanolVirtualModules = (pageScripts) => {
+	const contents = key => {
+		if (key !== 'registry') return virtualContents[key]()
+		const imports = Array.from(pageScripts(), href => {
+			const source = stripBasePrefix(href, state.BUILD_BASE)
+			return `${JSON.stringify(href)}: () => import(${JSON.stringify(source)})`
+		})
+		return `export const registry = ${genRegistryScript()}\nexport const pageScripts = {${imports.join(',')}}`
+	}
 	const modules = Object.fromEntries(
-		Object.entries(virtualPaths).map(([key, path]) => [path, virtualContents[key]()])
+		Object.entries(virtualPaths).map(([key, path]) => [path, contents(key)])
 	)
 	const plugin = new rspack.experiments.VirtualModulesPlugin(modules)
 
@@ -165,7 +172,7 @@ export const createMethanolVirtualModules = () => {
 		},
 		update(key) {
 			if (!virtualPaths[key]) return
-			plugin.writeModule(virtualPaths[key], virtualContents[key]())
+			plugin.writeModule(virtualPaths[key], contents(key))
 		},
 		updateRegistry() {
 			this.update('registry')

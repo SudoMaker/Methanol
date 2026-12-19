@@ -19,6 +19,7 @@
  */
 
 import { HTMLRenderer } from './renderer.js'
+import { createAppRenderer } from './html/app.js'
 import { Suspense, nextTick } from 'refui'
 import { createPortal } from 'refui/extras'
 import { existsSync } from 'fs'
@@ -77,7 +78,9 @@ const resolvePageHeadAssets = (page) => {
 		const script = base + ext
 		if (!existsSync(script)) continue
 		if (script !== resolve(state.PAGES_DIR, 'index.js') && script !== resolve(state.PAGES_DIR, 'index.ts')) {
-			assets.push(HTMLRenderer.c('script', { type: 'module', src: href(script) }))
+			assets.push(state.NAVIGATION === 'static'
+				? HTMLRenderer.c('script', { type: 'module', src: href(script) })
+				: HTMLRenderer.c('meta', { name: 'methanol-page', content: href(script) }))
 		}
 		break
 	}
@@ -128,6 +131,7 @@ const buildPageContext = (page, pagesContext) => {
 		languages: pagesContext.languages,
 		language: pagesContext.getLanguageForRoute(routePath),
 		site: pagesContext.site,
+		sharedMarkup: pagesContext.sharedMarkup,
 		getSiblings,
 		withBase,
 		get pagesTree() {
@@ -166,9 +170,10 @@ export const compilePageMdx = async (page, pagesContext, { refreshPagesTree = tr
 	return { ctx, mdxComponent: mdxModule.default }
 }
 
-const serializePage = async (content) => {
+const serializePage = async (content, app) => {
+	const renderer = app?.renderer ?? HTMLRenderer
 	const root = await new Promise((resolve, reject) => {
-		const result = HTMLRenderer.c(Suspense, {
+		const result = renderer.c(Suspense, {
 			onLoad() {
 				nextTick(() => resolve(result))
 			},
@@ -177,7 +182,7 @@ const serializePage = async (content) => {
 			}
 		}, content)
 	})
-	return HTMLRenderer.serialize(root)
+	return app ? app.split(root) : HTMLRenderer.serialize(root)
 }
 
 export const renderHtml = async ({ ctx, mdxComponent }, components) => {
@@ -191,7 +196,12 @@ export const renderHtml = async ({ ctx, mdxComponent }, components) => {
 			...resolvePageHeadAssets(ctx.page),
 			...resolveSiteHeadAssets(ctx),
 			Outlet(),
-			RWND_FALLBACK
+			state.NAVIGATION === 'static' ? RWND_FALLBACK : HTMLRenderer.c('meta', {
+				name: 'methanol-navigation',
+				content: state.NAVIGATION,
+				'data-base': withBase('/'),
+				'data-route': ctx.routeHref
+			})
 		]
 	}
 
@@ -208,6 +218,7 @@ export const renderHtml = async ({ ctx, mdxComponent }, components) => {
 		})
 
 	const template = state.USER_THEME.template
+	const app = state.NAVIGATION === 'app' && state.CURRENT_MODE === 'production' ? createAppRenderer() : null
 
 	return serializePage(template({
 		ctx,
@@ -215,9 +226,9 @@ export const renderHtml = async ({ ctx, mdxComponent }, components) => {
 		withBase,
 		PageContent,
 		ExtraHead,
-		HTMLRenderer,
+		HTMLRenderer: app?.renderer ?? HTMLRenderer,
 		components
-	}))
+	}), app)
 }
 
 export const renderPageContent = async ({ mdxComponent }, components) => {

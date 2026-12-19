@@ -25,6 +25,7 @@ import { registerSiteComponents } from '../components.js'
 import { createPagesContextFromPages } from '../page-context.js'
 import { compilePageMdx, renderHtml, renderPageContent } from '../mdx.js'
 import { stageHtml, writeHtmlEntry } from '../html/build-html.js'
+import { prepareArticle } from '../html/app.js'
 import { mapConcurrent } from '../files.js'
 
 const { mode, command, ids, writeConcurrency } = workerData
@@ -60,7 +61,9 @@ const render = async ({ htmlStageDir, feedPaths }) => {
 			const html = await renderHtml(artifact, components)
 			if (htmlStageDir) {
 				const feedContent = feedPaths.has(pageMeta.path) ? await renderPageContent(artifact, components) : null
-				const entry = await stageHtml(html, pageMeta.routePath, htmlStageDir)
+				const entry = state.NAVIGATION === 'app'
+					? await prepareArticle(html, pageMeta.routePath)
+					: await stageHtml(html, pageMeta.routePath, htmlStageDir)
 				staged.push(entry)
 				parentPort.postMessage({ stage: 'render', type: 'result', id, scan: entry.scan, feedContent })
 			} else {
@@ -95,9 +98,10 @@ parentPort.on('message', async message => {
 			break
 		case 'rewrite':
 			await mapConcurrent(staged, writeConcurrency, async entry => {
-				await writeHtmlEntry(entry, message.resources)
+				await writeHtmlEntry(entry, message.resources, pagesContext.fragments)
 				parentPort.postMessage({ stage, type: 'progress' })
 			})
+			updates = pagesContext.fragments
 			break
 		default:
 			throw new Error(`Unknown build stage ${stage}`)

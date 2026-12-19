@@ -21,6 +21,7 @@
 import { lazy } from 'refui'
 import fnv1a from '@sindresorhus/fnv1a'
 import JSON5 from 'json5'
+import { state } from './state.js'
 
 const utf8Buffer = new Uint8Array(128)
 
@@ -71,7 +72,10 @@ export function env(parentEnv) {
 			}
 
 			const idStr = id.toString(16)
-			const script = `$$rfrm(${JSON.stringify(key)},${id},${Object.keys(props).length ? JSON5.stringify(props).replace(/<\/script/ig, '<\\/script') : '{}'})`
+			const data = state.NAVIGATION !== 'static'
+			const script = data
+				? JSON.stringify([key, id, props]).replaceAll('<', '\\u003c')
+				: `$$rfrm(${JSON.stringify(key)},${id},${Object.keys(props).length ? JSON5.stringify(props).replace(/<\/script/ig, '<\\/script') : '{}'})`
 
 			return (R) => {
 				return [
@@ -83,7 +87,7 @@ export function env(parentEnv) {
 						...children,
 						R.createAnchor(`]${idStr}]`, true)
 					): null,
-					R.c('script', null, R.rawHTML(script))
+					R.c('script', data ? { type: 'application/json', 'data-rfrm': '' } : null, R.rawHTML(script))
 				]
 			}
 		}

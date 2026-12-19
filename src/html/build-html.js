@@ -25,6 +25,8 @@ import { state } from '../state.js'
 import { hashMd5 } from '../files.js'
 import { htmlFileForRoute } from '../routes.js'
 import { scanRenderedHtml, rewriteHtmlContent } from './worker-html.js'
+import { createPagePayload } from './page-payload.js'
+import { encodeArticle } from './app.js'
 
 export const stageHtml = async (html, routePath, directory) => {
 	const result = await scanRenderedHtml(html, routePath)
@@ -34,14 +36,25 @@ export const stageHtml = async (html, routePath, directory) => {
 	return { stagePath, routePath, scan: result.scan, plan: result.plan }
 }
 
-export const writeHtmlEntry = async ({ stagePath, routePath, plan }, resources) => {
+export const writeHtmlEntry = async (entry, resources, fragments) => {
+	const { stagePath, routePath, plan } = entry
 	const target = resolve(state.DIST_DIR, htmlFileForRoute(routePath))
 	await mkdir(dirname(target), { recursive: true })
-	if (!plan.scripts.length && !plan.styles.length && !plan.icons.length && !plan.media.length) {
+	if (entry.regions) return writeFile(target + '.bin', encodeArticle(entry, resources, fragments))
+	// Only rendered pages supply a shared fragment map. Standalone HTML is
+	// still rewritten for bundled assets, but never gets an article payload.
+	const hasPayload = fragments && plan.navigation === 'hybrid'
+	if (!hasPayload && !plan.scripts.length && !plan.styles.length && !plan.icons.length && !plan.media.length) {
 		return copyFile(stagePath, target)
 	}
 	const html = await readFile(stagePath, 'utf8')
-	await writeFile(target, rewriteHtmlContent(html, plan, routePath, resources))
+	const output = rewriteHtmlContent(html, plan, routePath, resources)
+	if (!hasPayload) return writeFile(target, output)
+	const compact = plan.fragments?.some(({ start, end }) => end > start)
+		? rewriteHtmlContent(html, plan, routePath, resources, true)
+		: output
+	const page = createPagePayload(output, compact, fragments)
+	await Promise.all([writeFile(target, page.html), writeFile(target + '.bin', page.payload)])
 }
 
 export const scanHtmlEntries = async (entries) => {
@@ -52,15 +65,27 @@ export const scanHtmlEntries = async (entries) => {
 	await mkdir(entriesDir, { recursive: true })
 	const assetUrls = new Set()
 	const scripts = new Set()
+	const pageScripts = new Set()
 	const stylePaths = new Set()
 	const entryModules = []
+	const app = state.NAVIGATION === 'app'
 	let commonScriptEntry = null
 	let sharedPrefix
+	let commonLinks
 
 	// Worker completion order must not affect module IDs or import order.
 	entries.sort((a, b) => htmlFileForRoute(a.routePath).localeCompare(htmlFileForRoute(b.routePath)))
-	for (const { scan } of entries) {
-		if (scan.scripts.length) {
+	for (const { scan, stagePath, routePath } of entries) {
+		if (scan.pageScript) pageScripts.add(scan.pageScript)
+		if (app && !stagePath) {
+			if (sharedPrefix && (sharedPrefix.length !== scan.scripts.length || sharedPrefix.some((src, i) => src !== scan.scripts[i]))) {
+				throw new Error(`App startup modules differ on ${routePath}. Put route-specific code in a page script.`)
+			}
+			sharedPrefix = scan.scripts
+			commonLinks = commonLinks
+				? commonLinks.filter(link => scan.links.some(other => other.href === link.href && other.media === link.media))
+				: scan.links
+		} else if (!app && scan.scripts.length) {
 			sharedPrefix ??= scan.scripts
 			const mismatch = sharedPrefix.findIndex((script, i) => script !== scan.scripts[i])
 			if (mismatch !== -1) sharedPrefix = sharedPrefix.slice(0, mismatch)
@@ -82,6 +107,9 @@ export const scanHtmlEntries = async (entries) => {
 
 	for (const style of stylePaths) await createEntryModule('style', style)
 	const commonScripts = new Set(sharedPrefix)
+	if (state.NAVIGATION === 'app' && !commonScripts.has('/.methanol_virtual_module/inject.js')) {
+		throw new Error('App themes must load the same startup modules before ExtraHead on every route')
+	}
 	if (commonScripts.size) {
 		const imports = sharedPrefix.map(script => `import ${JSON.stringify(script)}`).join('\n')
 		commonScriptEntry = await createEntryModule('script-common', null, imports)
@@ -98,7 +126,9 @@ export const scanHtmlEntries = async (entries) => {
 	}
 	return {
 		entryModules,
+		pageScripts,
 		commonScripts,
+		commonLinks,
 		commonScriptEntry,
 		assetsEntryPath: assetUrls.size ? assetsEntryPath : null
 	}
