@@ -20,7 +20,9 @@
 
 import { existsSync } from 'fs'
 import { readFile } from 'fs/promises'
-import { isAbsolute, relative, resolve } from 'path'
+import { resolve } from 'node:path'
+import { containsPath } from './files.js'
+import { requestPath, routesForRequest, htmlFileForRoute } from './routes.js'
 import { createRsbuild, mergeRsbuildConfig } from '@rsbuild/core'
 import { state, cli } from './state.js'
 import { resolveBasePrefix, resolveUserRsbuildConfig } from './config.js'
@@ -34,39 +36,19 @@ const createRoutingMiddleware = (distDir, notFoundPath) => {
 		return cachedHtml
 	}
 	const basePrefix = resolveBasePrefix()
-	const resolveHtmlPath = (value) => {
-		const root = resolve(distDir)
-		const candidate = resolve(root, value.replace(/^\//, ''))
-		const relPath = relative(root, candidate)
-		if (
-			isAbsolute(relPath) ||
-			relPath === '..' ||
-			relPath.startsWith('../') ||
-			relPath.startsWith('..\\')
-		) return null
-		return candidate
-	}
 
 	return async (req, res, next) => {
 		if (!req.url || req.method !== 'GET') return next()
 		const accept = req.headers.accept || ''
-		let pathname = req.url
-		try {
-			pathname = decodeURIComponent(new URL(req.url, 'http://methanol').pathname)
-			if (basePrefix) {
-				if (!pathname.startsWith(basePrefix)) return next()
-				pathname = pathname.slice(basePrefix.length) || '/'
-			}
-		} catch {}
+		const pathname = requestPath(req.url, basePrefix)
+		if (!pathname) return next()
 		if (pathname.includes('.') && !pathname.endsWith('.html')) return next()
 		if (!pathname.endsWith('.html') && !accept.includes('text/html')) return next()
 
-		const candidates = pathname === '/' || pathname === ''
-			? [resolveHtmlPath('/index.html')]
-			: pathname.endsWith('.html')
-				? [resolveHtmlPath(pathname)]
-				: [resolveHtmlPath(`${pathname}.html`), resolveHtmlPath(`${pathname}/index.html`)]
-		if (candidates.some((candidate) => candidate && existsSync(candidate))) return next()
+		for (const route of routesForRequest(pathname)) {
+			const candidate = resolve(distDir, htmlFileForRoute(route))
+			if (containsPath(distDir, candidate) && existsSync(candidate)) return next()
+		}
 		const html = await loadNotFoundHtml()
 		if (!html) return next()
 		res.statusCode = 404
@@ -76,7 +58,7 @@ const createRoutingMiddleware = (distDir, notFoundPath) => {
 }
 
 export const runRsbuildPreview = async () => {
-	await resolveUserRsbuildConfig('preview')
+	const userConfig = await resolveUserRsbuildConfig('preview')
 	const distDir = resolve(state.DIST_DIR)
 	if (!existsSync(distDir)) {
 		console.error(`Dist directory not found: ${distDir}`)
@@ -99,7 +81,6 @@ export const runRsbuildPreview = async () => {
 			}
 		}
 	}
-	const userConfig = await resolveUserRsbuildConfig('preview')
 	const finalConfig = userConfig ? mergeRsbuildConfig(baseConfig, userConfig) : baseConfig
 	finalConfig.output = {
 		...(finalConfig.output || {}),
