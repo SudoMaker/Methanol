@@ -21,13 +21,12 @@
 import { createHash } from 'crypto'
 import { existsSync, readFileSync } from 'fs'
 import { mkdir, readFile, writeFile } from 'fs/promises'
-import { dirname, isAbsolute, relative, resolve } from 'path'
+import { dirname, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import { state } from './state.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const CACHE_FORMAT = 1
-const SOURCE_LINK_PATTERN = /(?:^|[\s"'(<>=])((?:\.{1,2}\/)?[^<>"'()\s?#]+?\.(?:mdx?|html))(?=[?#<>"'()\s]|$)/gim
+const CACHE_FORMAT = 2
 const memoryCache = new Map()
 
 const hash = (value) => createHash('sha256').update(value).digest('hex')
@@ -35,6 +34,7 @@ const hash = (value) => createHash('sha256').update(value).digest('hex')
 const compilerRevision = (() => {
 	const paths = [
 		resolve(__dirname, 'mdx.js'),
+		resolve(__dirname, 'mdx-compiler.js'),
 		resolve(__dirname, 'rehype-plugins/link-resolve.js'),
 		resolve(__dirname, 'rehype-plugins/methanol-ctx.js'),
 		resolve(__dirname, '../package.json')
@@ -50,73 +50,6 @@ const compilerRevision = (() => {
 	return digest.digest('hex')
 })()
 
-const stableSerialize = (value, seen = new Set()) => {
-	if (value == null || typeof value === 'string' || typeof value === 'boolean') {
-		return JSON.stringify(value)
-	}
-	if (typeof value === 'number') {
-		return Number.isFinite(value) ? String(value) : JSON.stringify(String(value))
-	}
-	if (typeof value === 'bigint') return JSON.stringify(`${value}n`)
-	if (typeof value === 'function') return JSON.stringify(value.toString())
-	if (value instanceof Date) return JSON.stringify(value.toISOString())
-	if (value instanceof RegExp) return JSON.stringify(value.toString())
-	if (seen.has(value)) return '"[Circular]"'
-	seen.add(value)
-	let result
-	if (Array.isArray(value)) {
-		result = `[${value.map((item) => stableSerialize(item, seen)).join(',')}]`
-	} else {
-		result = `{${Object.keys(value)
-			.sort()
-			.map((key) => `${JSON.stringify(key)}:${stableSerialize(value[key], seen)}`)
-			.join(',')}}`
-	}
-	seen.delete(value)
-	return result
-}
-
-const isWithinRoot = (root, targetPath) => {
-	if (!root) return false
-	const relPath = relative(root, targetPath)
-	return relPath === '' || (!relPath.startsWith('..') && !isAbsolute(relPath))
-}
-
-const resolvePageRoot = (path) => {
-	const roots = [state.PAGES_DIR, state.THEME_PAGES_DIR].filter(Boolean).map((root) => resolve(root))
-	const sourcePath = resolve(path)
-	return roots.find((root) => isWithinRoot(root, sourcePath)) || roots[0] || null
-}
-
-const resolveLinkSignature = (content, path) => {
-	const sourceDir = dirname(path)
-	const pageRoot = resolvePageRoot(path)
-	const links = new Set()
-	SOURCE_LINK_PATTERN.lastIndex = 0
-	let match
-	while ((match = SOURCE_LINK_PATTERN.exec(content))) {
-		const href = match[1]
-		if (!href || href.startsWith('/') || /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(href)) continue
-		links.add(href)
-	}
-	return Array.from(links)
-		.sort()
-		.map((href) => {
-			const extension = href.match(/\.(mdx?|html)$/i)?.[0]
-			const stem = extension ? href.slice(0, -extension.length) : href
-			const candidates = /\.html$/i.test(extension)
-				? [`${stem}.html`, `${stem}.md`, `${stem}.mdx`]
-				: [href]
-			return [
-				href,
-				...candidates.map((candidate) => {
-					const target = resolve(sourceDir, candidate)
-					return pageRoot && isWithinRoot(pageRoot, target) && existsSync(target)
-				})
-			]
-		})
-}
-
 const canPersist = () =>
 	state.PAGES_DIR &&
 	state.USER_MDX_CONFIG == null &&
@@ -126,7 +59,7 @@ const canPersist = () =>
 const createCacheRecord = ({ content, path, frontmatter }) => {
 	const development = state.CURRENT_MODE !== 'production'
 	const key = hash(
-		stableSerialize({
+		JSON.stringify({
 			format: CACHE_FORMAT,
 			compilerRevision,
 			development,
@@ -135,7 +68,7 @@ const createCacheRecord = ({ content, path, frontmatter }) => {
 			frontmatter,
 			gfm: state.GFM_ENABLED,
 			starryNight: state.STARRY_NIGHT_ENABLED,
-			links: resolveLinkSignature(content, path)
+			roots: [state.PAGES_DIR, state.THEME_PAGES_DIR]
 		})
 	)
 	const name = hash(`${development ? 'development' : 'production'}\0${resolve(path)}`).slice(0, 32)
@@ -145,35 +78,27 @@ const createCacheRecord = ({ content, path, frontmatter }) => {
 
 export const readCompiledMdxCache = async (input) => {
 	const record = createCacheRecord(input)
-	const cached = memoryCache.get(record.key)
-	if (cached) return { record, result: cached }
-	if (!canPersist()) return { record, result: null }
-	try {
-		const stored = JSON.parse(await readFile(record.cachePath, 'utf8'))
-		if (stored?.key !== record.key || typeof stored.code !== 'string') {
-			return { record, result: null }
+	let stored = memoryCache.get(record.cachePath)
+	if (!stored && canPersist()) {
+		try {
+			stored = JSON.parse(await readFile(record.cachePath, 'utf8'))
+		} catch {
+			// A missing or incomplete cache entry is a miss.
 		}
-		const result = { code: stored.code, development: Boolean(stored.development) }
-		memoryCache.set(record.key, result)
-		return { record, result }
-	} catch {
-		return { record, result: null }
 	}
+	if (stored?.key !== record.key || typeof stored.code !== 'string') return { record }
+	if (!stored.links?.every(([target, present]) => existsSync(target) === present)) return { record }
+	memoryCache.set(record.cachePath, stored)
+	return { record, result: stored }
 }
 
 export const writeCompiledMdxCache = async (record, result) => {
-	memoryCache.set(record.key, result)
+	const stored = { key: record.key, ...result }
+	memoryCache.set(record.cachePath, stored)
 	if (!canPersist()) return
 	try {
 		await mkdir(dirname(record.cachePath), { recursive: true })
-		await writeFile(
-			record.cachePath,
-			JSON.stringify({
-				key: record.key,
-				code: result.code,
-				development: result.development
-			})
-		)
+		await writeFile(record.cachePath, JSON.stringify(stored))
 	} catch {
 		// Cache failures must never fail a build.
 	}

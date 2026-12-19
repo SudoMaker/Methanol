@@ -20,16 +20,14 @@
 
 import { existsSync } from 'fs'
 import { readFile } from 'fs/promises'
-import { resolve, dirname, extname, join, basename, relative, isAbsolute } from 'path'
-import { createHash } from 'crypto'
-import { fileURLToPath } from 'url'
+import { resolve, dirname, extname, join, basename, relative } from 'path'
+import { containsPath, hashMd5 } from './files.js'
 import chokidar from 'chokidar'
 import fg from 'fast-glob'
-import { createRsbuild, mergeRsbuildConfig } from '@rsbuild/core'
-import { state, cli } from './state.js'
-import { resolveBasePrefix, resolveUserRsbuildConfig } from './config.js'
+import { state } from './state.js'
+import { resolveUserRsbuildConfig, resolveBasePrefix } from './config.js'
 import {
-	buildComponentRegistry,
+	registerSiteComponents,
 	buildComponentEntry,
 	invalidateRegistryEntry,
 	bumpComponentImportNonce,
@@ -37,16 +35,17 @@ import {
 	isClientComponent,
 	COMPONENT_EXTENSIONS
 } from './components.js'
-import { buildPagesContext, buildPageEntry, routePathFromFile } from './pages.js'
+import { buildPagesContext, buildPageEntry } from './pages.js'
+import { requestPath, routePathFromFile, routesForRequest, isIgnoredEntry } from './routes.js'
 import { compilePageMdx, renderHtml } from './mdx.js'
 import { DevErrorPage } from './templates/error-page.jsx'
 import { HTMLRenderer } from './renderer.js'
-import { MethanolRefurbishPlugin, MethanolResolverPlugin, createMethanolVirtualModules } from './rsbuild-plugins.js'
+import { createSiteBundler } from './bundle.js'
 import { createAssetManifest } from './asset-manifest.js'
 import { preparePublicAssets, updateAsset } from './public-assets.js'
-import { createBuildWorkers, runWorkerStage, terminateWorkers } from './workers/build-pool.js'
+import { createBuildWorkers } from './workers/build-pool.js'
 import { virtualModuleDir } from './client/virtual-module/assets.js'
-import { scanRenderedHtml, rewriteHtmlContent } from './html/worker-html.js'
+import { scanRenderedHtml, rewriteHtmlContent, createRewriteResources } from './html/worker-html.js'
 import { style } from './logger.js'
 
 const DEV_ENTRY_PATTERN = '**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx,css,svg,png,jpg,jpeg,gif,webp,avif,ico,woff,woff2,ttf,otf,eot,mp3,mp4,webm,wav,ogg,pdf}'
@@ -58,7 +57,7 @@ const DEV_ENTRY_IGNORE = [
 	'.methanol/assets-entry.js'
 ]
 
-const entryNameFor = (value) => `source-${createHash('md5').update(value).digest('hex').slice(0, 12)}`
+const entryNameFor = (value) => `source-${hashMd5(value).slice(0, 12)}`
 
 const collectDevEntries = async () => {
 	const records = []
@@ -109,47 +108,13 @@ const collectDevEntries = async () => {
 	return { records, sourceEntries }
 }
 
-const createDevManifestMaps = (manifest, records) => {
-	const scriptMap = new Map()
-	const styleMap = new Map()
-	for (const record of records) {
-		const entry = manifest[record.manifestKey]
-		if (!entry?.file) continue
-		if (record.kind === 'script') {
-			scriptMap.set(record.publicPath, {
-				file: entry.file,
-				js: entry.js || null,
-				css: entry.css || null
-			})
-		} else if (record.kind === 'style') {
-			const cssFile = entry.css?.[0] || (entry.file.endsWith('.css') ? entry.file : null)
-			if (cssFile) styleMap.set(record.publicPath, { file: cssFile, css: entry.css || null })
-		}
-	}
-	return { scriptMap, styleMap }
-}
-
 export const runRsbuildDev = async () => {
-	await resolveUserRsbuildConfig('dev')
+	const userConfig = await resolveUserRsbuildConfig('dev')
 	let handleHtmlRequest = null
 	const initialEntries = await collectDevEntries()
 	let currentEntries = initialEntries
 	let devManifestCache = null
-	const themeComponentsDir = state.THEME_COMPONENTS_DIR
-	const themeEnv = state.THEME_ENV
-	const themeRegistry = themeComponentsDir
-		? await buildComponentRegistry({
-				componentsDir: themeComponentsDir,
-				register: themeEnv.register
-			})
-		: { components: {} }
-	const themeComponents = {
-		...(themeRegistry.components || {}),
-		...(state.USER_THEME.components || {})
-	}
-	const initialRegistry = await buildComponentRegistry()
-	let components = initialRegistry.components
-	const componentSources = new Map(initialRegistry.sources)
+	const { themeComponents, components, sources: componentSources } = await registerSiteComponents()
 	let pagesContext = null
 	let pagesContextToken = 0
 	const setPagesContext = (next) => {
@@ -157,131 +122,37 @@ export const runRsbuildDev = async () => {
 		state.PAGES_CONTEXT = next
 		pagesContextToken += 1
 	}
-	setPagesContext(await buildPagesContext({ compileAll: false }))
+	setPagesContext(await buildPagesContext())
 	const htmlCache = new Map()
 	let htmlCacheEpoch = 0
-	const virtualModules = createMethanolVirtualModules()
-	const publicDir = state.STATIC_DIR === false || !state.STATIC_DIR
-		? false
-		: { name: state.STATIC_DIR, copyOnBuild: false, watch: false }
-	const baseConfig = {
-		root: state.PAGES_DIR,
-		logLevel: 'info',
-		source: {
-			entry: initialEntries.sourceEntries,
-			include: [
-				state.PAGES_DIR,
-				state.COMPONENTS_DIR,
-				state.THEME_COMPONENTS_DIR,
-				resolve(dirname(fileURLToPath(import.meta.url)), 'client')
-			].filter(Boolean)
+	const devBasePrefix = resolveBasePrefix()
+	await preparePublicAssets()
+	const { rsbuild, virtualModules } = await createSiteBundler(initialEntries.sourceEntries, userConfig, {
+		setup({ server }) {
+			server.middlewares.use((req, res, next) =>
+				handleHtmlRequest ? handleHtmlRequest(req, res, next) : next()
+			)
 		},
-		output: {
-			distPath: {
-				root: state.DIST_DIR,
-				js: 'assets',
-				css: 'assets',
-				jsAsync: 'assets',
-				cssAsync: 'assets'
-			},
-			filenameHash: false,
-			cleanDistPath: false,
-			dataUriLimit: 0
-		},
-		dev: {
-			hmr: true,
-			liveReload: true
-		},
-		server: {
-			base: state.BUILD_BASE || '/',
-			publicDir,
-			htmlFallback: false,
-			setup: ({ server }) => {
-				server.middlewares.use((req, res, next) => {
-					if (!handleHtmlRequest) return next()
-					return handleHtmlRequest(req, res, next)
-				})
-			}
-		},
-		resolve: {
-			dedupe: ['refui', 'methanol']
-		},
-		tools: {
-			htmlPlugin: false,
-			swc: (config) => {
-				config.jsc ||= {}
-				config.jsc.transform ||= {}
-				config.jsc.transform.react = {
-					...(config.jsc.transform.react || {}),
-					runtime: 'automatic',
-					importSource: 'refui',
-					development: true,
-					throwIfNamespace: false
-				}
-				return config
-			},
-			rspack: (config) => {
-				config.plugins ||= []
-				config.plugins.push(new MethanolResolverPlugin(), virtualModules.plugin, new MethanolRefurbishPlugin())
-				config.optimization ||= {}
-				config.optimization.runtimeChunk = 'single'
-				const baseEntry = config.entry
-				config.entry = async () => {
-					const inherited = typeof baseEntry === 'function' ? await baseEntry() : baseEntry || {}
-					currentEntries = await collectDevEntries()
-					return { ...inherited, ...currentEntries.sourceEntries }
-				}
-				return config
-			}
+		async refreshEntries() {
+			currentEntries = await collectDevEntries()
+			return currentEntries.sourceEntries
 		}
-	}
-	const userConfig = await resolveUserRsbuildConfig('dev')
-	const finalConfig = userConfig ? mergeRsbuildConfig(baseConfig, userConfig) : baseConfig
-	finalConfig.root = state.PAGES_DIR
-	finalConfig.source = { ...(finalConfig.source || {}), entry: initialEntries.sourceEntries }
-	finalConfig.output = {
-		...(finalConfig.output || {}),
-		distPath: {
-			...((typeof finalConfig.output?.distPath === 'object' && finalConfig.output.distPath) || {}),
-			root: state.DIST_DIR
-		},
-		filenameHash: false,
-		cleanDistPath: false,
-		assetPrefix: state.BUILD_BASE || '/',
-		dataUriLimit: 0
-	}
-	finalConfig.dev = {
-		...(finalConfig.dev || {}),
-		lazyCompilation: false
-	}
-	finalConfig.server = {
-		...(finalConfig.server || {}),
-		base: state.BUILD_BASE || '/',
-		publicDir,
-		htmlFallback: false
-	}
-	finalConfig.tools = { ...(finalConfig.tools || {}), htmlPlugin: false }
-	const devBase = state.BUILD_BASE || '/'
-	const devBasePrefix = devBase === '/' ? '' : devBase.slice(0, -1)
-	if (state.STATIC_DIR !== false && state.MERGED_ASSETS_DIR) {
-		await preparePublicAssets({
-			themeDir: state.THEME_ASSETS_DIR,
-			userDir: state.USER_ASSETS_DIR,
-			targetDir: state.MERGED_ASSETS_DIR
-		})
-	}
-	if (cli.CLI_PORT != null) {
-		finalConfig.server = { ...(finalConfig.server || {}), port: cli.CLI_PORT }
-	}
-	if (cli.CLI_HOST !== null) {
-		finalConfig.server = { ...(finalConfig.server || {}), host: cli.CLI_HOST }
-	}
-	const rsbuild = await createRsbuild({
-		cwd: state.PAGES_DIR,
-		callerName: 'methanol',
-		config: finalConfig
 	})
 	const server = await rsbuild.createDevServer()
+
+	// Rendering and edits both touch the active page metadata. Serialize these
+	// operations while the initial worker snapshot compiles independently.
+	let queue = Promise.resolve()
+	const enqueueRender = task => {
+		const result = queue.then(task)
+		queue = result.catch(() => {})
+		return result
+	}
+	const enqueue = task => enqueueRender(task).catch(error => console.error(error))
+
+	const reload = () => {
+		server.sockWrite('static-changed')
+	}
 
 	if (state.MERGED_ASSETS_DIR && state.USER_ASSETS_DIR) {
 		const assetWatcher = chokidar.watch(state.USER_ASSETS_DIR, {
@@ -301,11 +172,7 @@ export const runRsbuildDev = async () => {
 				reload()
 			})
 		}
-		assetWatcher.on('add', (path) => handleAssetUpdate('add', path))
-		assetWatcher.on('change', (path) => handleAssetUpdate('change', path))
-		assetWatcher.on('unlink', (path) => handleAssetUpdate('unlink', path))
-		assetWatcher.on('addDir', (path) => handleAssetUpdate('addDir', path))
-		assetWatcher.on('unlinkDir', (path) => handleAssetUpdate('unlinkDir', path))
+		assetWatcher.on('all', handleAssetUpdate)
 	}
 
 	const invalidateHtmlCache = () => {
@@ -336,9 +203,6 @@ export const runRsbuildDev = async () => {
 		res.end(html)
 	}
 
-	const invalidateReframeInject = () => {
-		virtualModules.updateRegistry()
-	}
 	const invalidatePagesIndex = () => {
 		virtualModules.updatePages()
 		virtualModules.updateRegistry()
@@ -355,129 +219,28 @@ export const runRsbuildDev = async () => {
 			})
 			devManifestCache = {
 				hash: statsHash,
-				manifest,
-				...createDevManifestMaps(manifest, currentEntries.records)
+				resources: createRewriteResources(manifest, { entryModules: currentEntries.records })
 			}
 		}
-		const { manifest, scriptMap, styleMap } = devManifestCache
-		return rewriteHtmlContent(
-			scanned.html,
-			scanned.plan,
-			routePath,
-			resolveBasePrefix(),
-			manifest,
-			scriptMap,
-			styleMap,
-			new Set(),
-			null
-		)
-	}
-
-	const refreshPagesContext = async () => {
-		setPagesContext(await buildPagesContext({ compileAll: false }))
-	}
-	const resolveStaticCandidate = (baseDir, pathname) => {
-		if (!baseDir) return null
-		const root = resolve(baseDir)
-		const target = resolve(root, pathname.replace(/^\//, ''))
-		const relPath = relative(root, target)
-		if (
-			isAbsolute(relPath) ||
-			relPath === '..' ||
-			relPath.startsWith('../') ||
-			relPath.startsWith('..\\')
-		) return null
-		return target
+		return rewriteHtmlContent(scanned.html, scanned.plan, routePath, devManifestCache.resources)
 	}
 
 	const prebuildHtmlCache = async (token) => {
 		if (!pagesContext || token !== pagesContextToken) return
 		const pages = pagesContext.pagesAll || pagesContext.pages || []
 		if (!pages.length) return
-		const { workers, assignments } = createBuildWorkers(pages.length, { command: 'dev' })
-		const excludedRoutes = Array.from(pagesContext.excludedRoutes || [])
-		const excludedDirs = Array.from(pagesContext.excludedDirs || [])
+		// In-place edits invalidate the worker snapshot without replacing pagesContext.
+		const compileEpoch = htmlCacheEpoch
+		const pool = createBuildWorkers(pagesContext, 'dev')
 		try {
-			await runWorkerStage({
-				workers,
-				stage: 'setPages',
-				messages: workers.map((worker) => ({
-					worker,
-					message: {
-						type: 'setPages',
-						stage: 'setPages',
-						pages,
-						excludedRoutes,
-						excludedDirs
-					}
-				}))
-			})
-			if (token !== pagesContextToken) return
-
-			const updates = await runWorkerStage({
-				workers,
-				stage: 'compile',
-				messages: workers.map((worker, index) => ({
-					worker,
-					message: {
-						type: 'compile',
-						stage: 'compile',
-						ids: assignments[index]
-					}
-				})),
-				collect: (message) => message.updates || []
-			})
-			if (token !== pagesContextToken) return
-
-			const titleUpdates = updates
-				.filter((update) => update && update.title !== undefined)
-				.map((update) => ({ id: update.id, title: update.title }))
-
-			for (const update of updates) {
-				const page = pages[update.id]
-				if (!page) continue
-				if (update.title !== undefined) page.title = update.title
-				if (update.toc !== undefined) page.toc = update.toc
-				if (typeof pagesContext.setDerivedTitle === 'function') {
-					const shouldUseTocTitle = page.frontmatter?.title == null
-					pagesContext.setDerivedTitle(page.path, shouldUseTocTitle ? page.title : null, page.toc || null)
-				}
-			}
-			pagesContext.refreshPagesTree?.()
+			const updates = await pool.compile()
+			if (token !== pagesContextToken || compileEpoch !== htmlCacheEpoch) return
+			pagesContext.applyUpdates(updates)
 			invalidatePagesIndex()
 			invalidateHtmlCache()
 			const renderEpoch = htmlCacheEpoch
-
-			await runWorkerStage({
-				workers,
-				stage: 'sync',
-				messages: workers.map((worker) => ({
-					worker,
-					message: {
-						type: 'sync',
-						stage: 'sync',
-						updates: titleUpdates
-					}
-				}))
-			})
-			if (token !== pagesContextToken) return
-
 			const rendered = []
-			await runWorkerStage({
-				workers,
-				stage: 'render',
-				messages: workers.map((worker, index) => ({
-					worker,
-					message: {
-						type: 'render',
-						stage: 'render',
-						ids: assignments[index]
-					}
-				})),
-				onResult: (result) => {
-					if (result) rendered.push(result)
-				}
-			})
+			await pool.render(updates, { onResult: result => rendered.push(result) })
 			if (token !== pagesContextToken || renderEpoch !== htmlCacheEpoch) return
 			for (const item of rendered) {
 				const page = pages[item.id]
@@ -490,7 +253,7 @@ export const runRsbuildDev = async () => {
 				})
 			}
 		} finally {
-			await terminateWorkers(workers)
+			await pool.close()
 		}
 	}
 
@@ -508,88 +271,13 @@ export const runRsbuildDev = async () => {
 		}
 	}
 
-	const resolvePageFile = (routePath) => {
-		let name = 'index'
-		if (routePath && routePath !== '/') {
-			if (routePath.endsWith('/')) {
-				name = `${routePath.slice(1, -1)}/index`
-			} else {
-				name = routePath.slice(1)
-			}
-		}
-		const mdxPath = resolve(state.PAGES_DIR, `${name}.mdx`)
-		if (existsSync(mdxPath)) return mdxPath
-		const mdPath = resolve(state.PAGES_DIR, `${name}.md`)
-		if (existsSync(mdPath)) return mdPath
-		return mdxPath
-	}
-
-	const resolveHtmlCandidates = (pathname) => {
-		const candidates = []
-		if (pathname === '/' || pathname === '') {
-			candidates.push('/index.html')
-		} else if (pathname.endsWith('/')) {
-			candidates.push(`${pathname}index.html`)
-		} else if (pathname.endsWith('.html')) {
-			candidates.push(pathname)
-		} else {
-			candidates.push(`${pathname}.html`)
-			candidates.push(`${pathname}/index.html`)
-		}
-		return candidates.map((candidate) =>
-			resolve(state.PAGES_DIR, candidate.replace(/^\//, ''))
-		)
-	}
-
-	const shouldServeHtml = (relativePath, requestedPath, hasMdx) => {
-		if (hasMdx) return false
-		const baseName = basename(relativePath, '.html')
-		if (baseName.startsWith('_') || baseName.startsWith('.')) return false
-		const excludedDirs = pagesContext.excludedDirs
-		if (excludedDirs?.size) {
-			const dir = relativePath.split('/').slice(0, -1).join('/')
-			for (const excludedDir of excludedDirs) {
-				if (!excludedDir) return false
-				if (dir === excludedDir || dir.startsWith(`${excludedDir}/`)) {
-					return false
-				}
-			}
-		}
-		const excludedRoutes = pagesContext.excludedRoutes
-		if (excludedRoutes?.has(requestedPath)) return false
-		const excludedDirPaths = pagesContext.excludedDirPaths
-		if (excludedDirPaths?.size) {
-			for (const dirPath of excludedDirPaths) {
-				if (requestedPath === dirPath || requestedPath.startsWith(`${dirPath}/`)) {
-					return false
-				}
-			}
-		}
-		return true
-	}
-
 	const htmlMiddleware = async (req, res, next) => {
 		if (!req.url || req.method !== 'GET') {
 			return next()
 		}
 
-		const url = new URL(req.url, 'http://methanol')
-		let pathname = url.pathname
-		try {
-			pathname = decodeURIComponent(pathname)
-		} catch {}
-		const originalPathname = pathname
-		if (devBase !== '/') {
-			const baseNoSlash = devBasePrefix
-			if (originalPathname === baseNoSlash) {
-				pathname = '/'
-			} else if (originalPathname.startsWith(devBase)) {
-				pathname = originalPathname.slice(devBase.length - 1)
-			} else {
-				return next()
-			}
-		}
-
+		const pathname = requestPath(req.url, devBasePrefix)
+		if (!pathname) return next()
 		if (pathname.startsWith('/rsbuild-hmr') || pathname.startsWith('/__rsbuild')) {
 			return next()
 		}
@@ -599,141 +287,49 @@ export const runRsbuildDev = async () => {
 			return next()
 		}
 
-		let routePath = pathname
-		if (routePath.endsWith('.html')) {
-			routePath = routePath.slice(0, -'.html'.length)
-			if (routePath === '') {
-				routePath = '/'
+		const context = pagesContext
+		const route = routesForRequest(pathname).find(candidate =>
+			context.pagesByRoute.has(candidate) || context.htmlByRoute.has(candidate)
+		)
+		if (!route && pathname.includes('.') && !pathname.endsWith('.html')) {
+			for (const root of [state.PAGES_DIR, state.STATIC_DIR]) {
+				if (!root) continue
+				const candidate = resolve(root, pathname.slice(1))
+				if (containsPath(root, candidate) && existsSync(candidate)) return next()
 			}
 		}
-		const requestedPath = routePath
-		if (pathname.includes('.') && !pathname.endsWith('.html')) {
-			if (!pagesContext?.pagesByRoute?.has(requestedPath)) {
-				const pageCandidate = resolveStaticCandidate(state.PAGES_DIR, pathname)
-				if (pageCandidate && existsSync(pageCandidate)) {
-					return next()
-				}
-				const staticCandidate = resolveStaticCandidate(state.STATIC_DIR, pathname)
-				if (staticCandidate && existsSync(staticCandidate)) {
-					return next()
-				}
-			}
-		}
-		const isExcludedPath = () => {
-			const excludedRoutes = pagesContext.excludedRoutes
-			if (excludedRoutes?.has(requestedPath)) return true
-			const excludedDirPaths = pagesContext.excludedDirPaths
-			if (excludedDirPaths?.size) {
-				for (const dirPath of excludedDirPaths) {
-					if (requestedPath === dirPath || requestedPath.startsWith(`${dirPath}/`)) {
-						return true
+
+		const routePath = route || '/404'
+		const rawPath = context.htmlByRoute.get(routePath)
+		const pageMeta = context.pagesByRoute.get(routePath)
+		if (!rawPath && !pageMeta) return next()
+		const token = pagesContextToken
+		const epoch = htmlCacheEpoch
+		try {
+			let html
+			if (rawPath) {
+				html = await readFile(rawPath, 'utf8')
+			} else {
+				const cached = htmlCache.get(routePath)
+				const { path } = pageMeta
+				if (cached?.path === path && cached.epoch === epoch && cached.token === token) {
+					html = cached.html
+				} else {
+					html = await enqueueRender(async () => {
+						const artifact = await compilePageMdx(pageMeta, context)
+						return renderHtml(artifact, { ...themeComponents, ...components })
+					})
+					if (epoch === htmlCacheEpoch && token === pagesContextToken) {
+						htmlCache.set(routePath, { html, path, epoch, token })
 					}
 				}
 			}
-			return false
-		}
-		const notFoundPage = pagesContext.pagesByRoute.get('/404')
-		let pageMeta = pagesContext.pagesByRoute.get(requestedPath)
-		let path = pageMeta?.path || resolvePageFile(requestedPath)
-		const hasMdx = Boolean(pageMeta) || existsSync(path)
-		let status = 200
-		let renderRoutePath = requestedPath
-
-		if (!hasMdx) {
-			const candidates = resolveHtmlCandidates(pathname)
-			for (const candidate of candidates) {
-				if (!existsSync(candidate)) continue
-				const relativePath = relative(state.PAGES_DIR, candidate).replace(/\\/g, '/')
-				if (relativePath.startsWith('..')) {
-					continue
-				}
-				if (!shouldServeHtml(relativePath, requestedPath, hasMdx)) {
-					continue
-				}
-				try {
-					const html = await readFile(candidate, 'utf-8')
-					const transformed = await transformDevHtml(html, requestedPath)
-					res.statusCode = 200
-					res.setHeader('Content-Type', 'text/html')
-					res.end(transformed)
-					return
-				} catch (err) {
-					console.error(err)
-					await sendDevError(res, err)
-					return
-				}
-			}
-		}
-
-		if (isExcludedPath()) {
-			if (notFoundPage) {
-				path = notFoundPage.path
-				renderRoutePath = '/404'
-				status = 404
-			} else {
-				return next()
-			}
-		} else if (!pageMeta && !existsSync(path)) {
-			if (notFoundPage) {
-				path = notFoundPage.path
-				renderRoutePath = '/404'
-				status = 404
-			} else {
-				return next()
-			}
-		} else if (requestedPath.endsWith('/index')) {
-			renderRoutePath = requestedPath.slice(0, -5) // remove last 'index'
-		}
-
-		try {
-			const renderEpoch = htmlCacheEpoch
-			const cacheEntry = htmlCache.get(renderRoutePath)
-			if (
-				cacheEntry &&
-				cacheEntry.path === path &&
-				cacheEntry.epoch === htmlCacheEpoch &&
-				cacheEntry.token === pagesContextToken
-			) {
-				res.statusCode = status
-				res.setHeader('Content-Type', 'text/html')
-				res.end(await transformDevHtml(cacheEntry.html, renderRoutePath))
-				return
-			}
-
-			pageMeta ??= pagesContext.getPageByRoute(renderRoutePath, { path })
-
-			let html = ''
-			try {
-				html = await enqueueRender(() =>
-					renderHtml({
-						routePath: renderRoutePath,
-						path,
-						components: {
-							...themeComponents,
-							...components
-						},
-						pagesContext,
-						pageMeta
-					})
-				)
-			} catch (err) {
-				logMdxError('MDX render', err, pageMeta || { path, routePath: renderRoutePath })
-				await sendDevError(res, err)
-				return
-			}
-			if (renderEpoch === htmlCacheEpoch) {
-				htmlCache.set(renderRoutePath, {
-					html,
-					path,
-					epoch: renderEpoch,
-					token: pagesContextToken
-				})
-			}
-			res.statusCode = status
+			const output = await transformDevHtml(html, routePath)
+			res.statusCode = route ? 200 : 404
 			res.setHeader('Content-Type', 'text/html')
-			res.end(await transformDevHtml(html, renderRoutePath))
+			res.end(output)
 		} catch (err) {
-			logMdxError('MDX render', err, pageMeta || { path, routePath: renderRoutePath })
+			logMdxError('Page render', err, pageMeta || { path: rawPath, routePath })
 			await sendDevError(res, err)
 		}
 	}
@@ -742,49 +338,25 @@ export const runRsbuildDev = async () => {
 
 	await server.listen()
 
-	let queue = Promise.resolve()
-	const enqueue = (task) => {
-		queue = queue.then(task).catch((err) => {
-			console.error(err)
-		})
-		return queue
-	}
-
-	let renderQueue = Promise.resolve()
-	const enqueueRender = (task) => {
-		const next = renderQueue.then(task, task)
-		renderQueue = next.catch(() => {})
-		return next
-	}
-
-	const reload = () => {
-		server.sockWrite('static-changed')
-	}
-
 	runInitialCompile()
 
-	const refreshPages = async ({ compilePath = null } = {}) => {
-		await refreshPagesContext()
+	const refreshPages = async (compilePath = null) => {
+		setPagesContext(await buildPagesContext())
 		if (compilePath) {
-			const page = pagesContext.pagesAll?.find?.((entry) => entry.path === compilePath)
-				|| pagesContext.pages?.find?.((entry) => entry.path === compilePath)
-				|| null
-			if (page?.content?.trim()) {
-				try {
-					await compilePageMdx(page, pagesContext, {
-						lazyPagesTree: true,
-						refreshPagesTree: false
-					})
-					page.mdxComponent = null
-				} catch (err) {
-					logMdxError('MDX compile', err, page)
-					page.mdxComponent = null
-				}
-			}
+			const page = pagesContext.pagesAll.find(entry => entry.path === compilePath)
+			if (page) await compileUpdatedPage(page)
 		}
 		invalidatePagesIndex()
 		invalidateHtmlCache()
 		reload()
+	}
+
+	const compileUpdatedPage = async (page) => {
+		try {
+			await compilePageMdx(page, pagesContext)
+		} catch (err) {
+			logMdxError('MDX compile', err, page)
+		}
 	}
 
 	const getExportName = (path) => basename(path).split('.')[0]
@@ -840,6 +412,9 @@ export const runRsbuildDev = async () => {
 
 	const pageWatchPaths = [state.PAGES_DIR, state.THEME_PAGES_DIR].filter(Boolean)
 	const pageWatcher = chokidar.watch(pageWatchPaths, {
+		ignored: path => !pageWatchPaths.includes(path) && (
+			isIgnoredEntry(basename(path)) || path === state.DIST_DIR || path === state.INTERMEDIATE_DIR
+		),
 		ignoreInitial: true
 	})
 
@@ -847,18 +422,11 @@ export const runRsbuildDev = async () => {
 	const pageUpdateTimers = new Map()
 
 	const schedulePageUpdate = (path, kind) => {
-		const existing = pageUpdateTimers.get(path)
-		if (existing?.timer) {
-			clearTimeout(existing.timer)
-		}
-		const entry = {
-			kind,
-			timer: setTimeout(() => {
-				pageUpdateTimers.delete(path)
-				enqueue(() => handlePageUpdate(path, kind))
-			}, PAGE_UPDATE_DEBOUNCE_MS)
-		}
-		pageUpdateTimers.set(path, entry)
+		clearTimeout(pageUpdateTimers.get(path))
+		pageUpdateTimers.set(path, setTimeout(() => {
+			pageUpdateTimers.delete(path)
+			enqueue(() => handlePageUpdate(path, kind))
+		}, PAGE_UPDATE_DEBOUNCE_MS))
 	}
 
 	const resolveWatchedSource = (path) => {
@@ -873,42 +441,6 @@ export const runRsbuildDev = async () => {
 			}
 		}
 		return null
-	}
-
-	const updatePageEntry = async (path, resolved) => {
-		if (!pagesContext || !resolved) return false
-		pagesContext.clearDerivedTitle?.(path)
-		const nextEntry = await buildPageEntry({
-			path,
-			pagesDir: resolved.pagesDir,
-			source: resolved.source
-		})
-		if (!nextEntry) return false
-		const prevEntry = pagesContext.pagesAll?.find?.((page) => page.path === path)
-			|| pagesContext.pages?.find?.((page) => page.path === path)
-			|| null
-		if (!prevEntry) return false
-		if (prevEntry.exclude !== nextEntry.exclude) return false
-		if (prevEntry.isIndex !== nextEntry.isIndex || prevEntry.dir !== nextEntry.dir) return false
-		Object.assign(prevEntry, nextEntry)
-		prevEntry.mdxComponent = null
-		prevEntry.toc = null
-		pagesContext.refreshPagesTree?.()
-		pagesContext.refreshLanguages?.()
-		if (prevEntry.content && prevEntry.content.trim().length) {
-			try {
-				await compilePageMdx(prevEntry, pagesContext, {
-					lazyPagesTree: true,
-					refreshPagesTree: false
-				})
-				// Avoid caching a potentially stale render; recompile on request.
-				prevEntry.mdxComponent = null
-			} catch (err) {
-				logMdxError('MDX compile', err, prevEntry)
-				prevEntry.mdxComponent = null
-			}
-		}
-		return true
 	}
 
 	const isUserHeadAsset = (path) => {
@@ -927,120 +459,51 @@ export const runRsbuildDev = async () => {
 			return
 		}
 		const resolved = resolveWatchedSource(path)
-		if (kind === 'unlink') {
-			if (resolved?.routePath) {
-				htmlCache.delete(resolved.routePath)
-			} else {
-				return
-			}
+		if (!resolved) return
+		if (kind === 'unlink' || path.endsWith('.html')) {
 			await refreshPages()
 			return
 		}
-		const updated = await updatePageEntry(path, resolved)
-		if (updated) {
-			invalidatePagesIndex()
-			invalidateHtmlCache()
-			reload()
-			return
+		const previous = pagesContext.pagesByRoute.get(resolved.routePath)
+		if (previous?.path !== path) return refreshPages(path)
+		const next = await buildPageEntry({ path, ...resolved, refresh: true })
+		if (previous.hidden !== next.hidden || previous.isRoot !== next.isRoot || next.exclude) {
+			return refreshPages(path)
 		}
-		if (!resolved?.routePath) {
-			return
-		}
-		await refreshPages({ compilePath: kind === 'add' ? path : null })
+		// Invalidate before compilation and again once the new metadata is ready.
+		invalidateHtmlCache()
+		Object.assign(previous, next)
+		pagesContext.refreshPagesTree()
+		pagesContext.refreshLanguages()
+		await compileUpdatedPage(previous)
+		invalidatePagesIndex()
+		invalidateHtmlCache()
+		reload()
 	}
 
-	pageWatcher.on('change', (path) => {
-		schedulePageUpdate(path, 'change')
-	})
-
-	pageWatcher.on('add', (path) => {
-		schedulePageUpdate(path, 'add')
-	})
-	pageWatcher.on('unlink', (path) => {
-		schedulePageUpdate(path, 'unlink')
-	})
-	pageWatcher.on('addDir', () => {
-		enqueue(refreshPages)
-	})
-
-	pageWatcher.on('unlinkDir', () => {
-		enqueue(refreshPages)
+	pageWatcher.on('all', (kind, path) => {
+		if (kind === 'addDir' || kind === 'unlinkDir') enqueue(refreshPages)
+		else schedulePageUpdate(path, kind)
 	})
 
 	const componentWatcher = chokidar.watch(state.COMPONENTS_DIR, {
 		ignoreInitial: true
 	})
 
-	componentWatcher.on('add', (path) => {
-		if (!isComponentFile(path)) {
-			return
-		}
-		if (isClientComponent(path)) {
-			enqueue(async () => {
-				const { hasClient } = await updateComponentEntry(path)
-				if (hasClient) {
-					invalidateReframeInject()
-				}
-				invalidateHtmlCache()
-				reload()
-			})
-			return
+	componentWatcher.on('all', (kind, path) => {
+		if (kind === 'addDir' || kind === 'unlinkDir' || !isComponentFile(path)) return
+		const client = isClientComponent(path)
+		const removed = kind === 'unlink'
+		if (removed && !client) {
+			const current = componentSources.get(getExportName(path))
+			if (current && current !== path && existsSync(current)) return
 		}
 		enqueue(async () => {
-			const { hasClient } = await updateComponentEntry(path)
+			const { hasClient } = await updateComponentEntry(path, { fallback: removed })
 			invalidateHtmlCache()
-			if (hasClient) {
-				invalidateReframeInject()
-			}
-			reload()
-		})
-	})
-
-	componentWatcher.on('change', (path) => {
-		if (!isComponentFile(path)) {
-			return
-		}
-		if (isClientComponent(path)) {
-			enqueue(async () => {
-				await updateComponentEntry(path)
-				invalidateHtmlCache()
-			})
-			return
-		}
-		enqueue(async () => {
-			const { hasClient } = await updateComponentEntry(path)
-			invalidateHtmlCache()
-			if (hasClient) {
-				invalidateReframeInject()
-			}
-			reload()
-		})
-	})
-
-	componentWatcher.on('unlink', (path) => {
-		if (!isComponentFile(path)) return
-		if (isClientComponent(path)) {
-			enqueue(async () => {
-				await updateComponentEntry(path, { fallback: true })
-				invalidateReframeInject()
-				invalidateHtmlCache()
-				reload()
-			})
-			return
-		}
-		const exportName = getExportName(path)
-		const currentSource = componentSources.get(exportName)
-		if (currentSource && currentSource !== path && existsSync(currentSource)) {
-			return
-		}
-		enqueue(async () => {
-			const { hasClient } = await updateComponentEntry(path, {
-				fallback: true
-			})
-			invalidateHtmlCache()
-			if (hasClient) {
-				invalidateReframeInject()
-			}
+			// Existing client modules are updated by Rspack's hot reload.
+			if (client && kind === 'change') return
+			if (hasClient || (removed && client)) virtualModules.updateRegistry()
 			reload()
 		})
 	})

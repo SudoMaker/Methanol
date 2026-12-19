@@ -126,8 +126,12 @@ export function env(parentEnv) {
 	}
 
 	function genRegistryScript() {
+		// Import order feeds the bundle hash and must be independent of the
+		// runtime's directory collation.
+		const registry = getMergedRegistry()
+		const entries = Object.keys(registry).sort().map(name => registry[name])
 		return `({
-	${Object.values(getMergedRegistry()).map(([key, path]) => `${JSON.stringify(key)}: () => import(${JSON.stringify(path)})`).join(`,
+	${entries.map(([key, path]) => `${JSON.stringify(key)}: () => import(${JSON.stringify(path)})`).join(`,
 	`)}
 })`
 	}

@@ -18,11 +18,6 @@
  * under the License.
  */
 
-import { createHash } from 'crypto'
-
-export const hashMd5 = (value) =>
-	createHash('md5').update(value).digest('hex')
-
 export const splitUrlParts = (value) => {
 	if (!value) return { path: '', suffix: '' }
 	const hashIndex = value.indexOf('#')
@@ -90,36 +85,4 @@ export const resolveManifestKey = (value, basePrefix, pageRoutePath) => {
 		: new URL(withoutBase, `http://methanol${resolvePageBase(pageRoutePath)}`).pathname
 	const key = resolvedPath.startsWith('/') ? resolvedPath.slice(1) : resolvedPath
 	return { key, resolvedPath }
-}
-
-export const getAttr = (node, name) => {
-	const attrs = node.attrs || []
-	const attr = attrs.find((item) => item.name === name)
-	return attr ? attr.value : null
-}
-
-export const setAttr = (node, name, value) => {
-	const attrs = node.attrs || []
-	const existing = attrs.find((item) => item.name === name)
-	if (existing) {
-		existing.value = value
-	} else {
-		attrs.push({ name, value })
-	}
-	node.attrs = attrs
-}
-
-export const getTextContent = (node) => {
-	if (!node.childNodes) return ''
-	return node.childNodes
-		.map((child) => (child.nodeName === '#text' ? child.value : ''))
-		.join('')
-}
-
-export const walkNodes = async (node, visitor) => {
-	await visitor(node)
-	if (!node.childNodes) return
-	for (const child of node.childNodes) {
-		await walkNodes(child, visitor)
-	}
 }

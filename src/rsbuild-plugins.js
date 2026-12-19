@@ -20,6 +20,9 @@
 
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { normalizePath } from './path-utils.js'
+import { containsPath } from './files.js'
+import { splitUrlParts } from './html/utils.js'
 import { isAbsolute, relative, resolve } from 'node:path'
 import { rspack } from '@rsbuild/core'
 import { state } from './state.js'
@@ -60,15 +63,8 @@ const virtualContents = {
 		: ''
 }
 
-const splitRequest = (request) => {
-	const index = request.search(/[?#]/)
-	return index < 0
-		? { path: request, suffix: '' }
-		: { path: request.slice(0, index), suffix: request.slice(index) }
-}
-
 const replaceSourceAlias = (request) => {
-	const { path, suffix } = splitRequest(request)
+	const { path, suffix } = splitUrlParts(request)
 	for (const entry of state.SOURCES) {
 		const { find, replacement } = entry
 		if (!find || !replacement) continue
@@ -108,7 +104,7 @@ const resolveMethanolRequest = (request) => {
 		return null
 	}
 
-	const { path, suffix } = splitRequest(request)
+	const { path, suffix } = splitUrlParts(request)
 	if (path.startsWith('/.methanol_virtual_module/')) {
 		return `${resolve(virtualModuleDir, path.slice('/.methanol_virtual_module/'.length))}${suffix}`
 	}
@@ -186,12 +182,9 @@ export const sourceManifestKeys = (sourcePath) => {
 	if (!isAbsolute(absolute)) absolute = resolve(state.PAGES_DIR, absolute)
 	const keys = new Set()
 	const addRelative = (root, prefix = '') => {
-		if (!root) return
-		const relPath = relative(resolve(root), resolve(absolute))
-		if (!relPath || isAbsolute(relPath) || relPath === '..' || relPath.startsWith('../') || relPath.startsWith('..\\')) {
-			return
-		}
-		const normalized = relPath.replace(/\\/g, '/')
+		if (!containsPath(root, absolute)) return
+		const normalized = normalizePath(relative(root, absolute))
+		if (!normalized) return
 		keys.add(prefix ? `${prefix.replace(/^\//, '').replace(/\/$/, '')}/${normalized}` : normalized)
 	}
 

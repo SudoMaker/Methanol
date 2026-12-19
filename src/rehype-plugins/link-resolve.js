@@ -18,98 +18,39 @@
  * under the License.
  */
 
-import { existsSync } from 'fs'
-import { dirname, resolve, relative, isAbsolute } from 'path'
-import { isElement } from 'hast-util-is-element'
+import { existsSync } from 'node:fs'
+import { dirname, extname, resolve } from 'node:path'
 import { visit } from 'unist-util-visit'
 import { state } from '../state.js'
+import { containsPath } from '../files.js'
+import { splitUrlParts } from '../html/utils.js'
 
-const extensionRegex = /\.(mdx?|html)$/i
+export const linkResolve = () => (tree, file) => {
+	const baseDir = file.path ? dirname(file.path) : file.cwd
+	const root = [state.PAGES_DIR, state.THEME_PAGES_DIR].find((dir) => containsPath(dir, baseDir))
+	if (!root) return
 
-const isRelativeHref = (href) => {
-	if (!href) return false
-	if (href.startsWith('#') || href.startsWith('?') || href.startsWith('/')) return false
-	if (href.startsWith('//')) return false
-	if (/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(href)) return false
-	return true
-}
-
-const splitHref = (href) => {
-	const cutIndex = href.search(/[?#]/)
-	if (cutIndex === -1) {
-		return { path: href, suffix: '' }
-	}
-	return { path: href.slice(0, cutIndex), suffix: href.slice(cutIndex) }
-}
-
-const resolveCandidate = (baseDir, targetPath) => resolve(baseDir, targetPath)
-
-const isWithinRoot = (root, targetPath) => {
-	if (!root) return false
-	const relPath = relative(root, targetPath)
-	if (relPath === '') return true
-	if (relPath.startsWith('..') || relPath.startsWith('..\\')) return false
-	if (isAbsolute(relPath)) return false
-	return true
-}
-
-const hasExistingSource = (baseDir, pathWithoutSuffix, extension, root) => {
-	const targetPath = resolveCandidate(baseDir, `${pathWithoutSuffix}${extension}`)
-	if (root && !isWithinRoot(root, targetPath)) {
-		return false
-	}
-	return existsSync(targetPath)
-}
-
-const resolvePagesRoot = (filePath) => {
-	const roots = [state.PAGES_DIR, state.THEME_PAGES_DIR].filter(Boolean).map((dir) => resolve(dir))
-	if (!roots.length) return null
-	if (!filePath) return roots[0]
-	const resolvedFile = resolve(filePath)
-	for (const root of roots) {
-		if (isWithinRoot(root, resolvedFile)) {
-			return root
+	// Cache the same existence checks that determined each link, including misses.
+	const dependencies = new Map()
+	file.data.methanolLinks = dependencies
+	visit(tree, 'element', (node) => {
+		if (node.tagName !== 'a') return
+		const href = node.properties?.href
+		if (!href || href.startsWith('/') || URL.canParse(href)) return
+		const { path, suffix } = splitUrlParts(href)
+		const extension = extname(path)
+		const type = extension.toLowerCase()
+		if (type !== '.md' && type !== '.mdx' && type !== '.html') return
+		const stem = path.slice(0, -extension.length)
+		const candidates = type === '.html' ? [extension, '.md', '.mdx'] : [extension]
+		for (const ext of candidates) {
+			const target = resolve(baseDir, stem + ext)
+			if (!containsPath(root, target)) continue
+			if (!dependencies.has(target)) dependencies.set(target, existsSync(target))
+			if (dependencies.get(target)) {
+				node.properties.href = stem + suffix
+				break
+			}
 		}
-	}
-	return roots[0]
-}
-
-export const linkResolve = () => {
-	return (tree, file) => {
-		const baseDir = file.path ? dirname(file.path) : file.cwd || process.cwd()
-		const pagesRoot = resolvePagesRoot(file.path || null)
-		visit(tree, (node) => {
-			if (!isElement(node) || node.tagName !== 'a') {
-				return
-			}
-			const href = node.properties?.href
-			if (!isRelativeHref(href)) {
-				return
-			}
-
-			const { path, suffix } = splitHref(href)
-			const match = path.match(extensionRegex)
-			if (!match) {
-				return
-			}
-			const extension = match[0]
-			const withoutExtension = path.replace(extensionRegex, '')
-
-			let shouldStrip = false
-			if (/\.mdx?$/i.test(extension)) {
-				shouldStrip = hasExistingSource(baseDir, withoutExtension, extension, pagesRoot)
-			} else if (/\.html$/i.test(extension)) {
-				shouldStrip =
-					hasExistingSource(baseDir, withoutExtension, extension, pagesRoot) ||
-					hasExistingSource(baseDir, withoutExtension, '.md', pagesRoot) ||
-					hasExistingSource(baseDir, withoutExtension, '.mdx', pagesRoot)
-			}
-
-			if (!shouldStrip) {
-				return
-			}
-
-			node.properties.href = withoutExtension + suffix
-		})
-	}
+	})
 }

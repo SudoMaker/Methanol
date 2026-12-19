@@ -149,3 +149,15 @@ export const buildComponentRegistry = async ({ componentsDir = state.COMPONENTS_
 	await walk(componentsDir)
 	return { components, sources }
 }
+
+export const registerSiteComponents = async () => {
+	const theme = state.THEME_COMPONENTS_DIR && await buildComponentRegistry({
+		componentsDir: state.THEME_COMPONENTS_DIR,
+		register: state.THEME_ENV.register
+	})
+	const user = await buildComponentRegistry()
+	return {
+		themeComponents: { ...theme?.components, ...state.USER_THEME.components },
+		...user
+	}
+}

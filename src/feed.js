@@ -18,7 +18,8 @@
  * under the License.
  */
 
-import { dirname, resolve, relative, isAbsolute } from 'path'
+import { containsPath } from './files.js'
+import { dirname, resolve } from 'path'
 import { mkdir, writeFile } from 'fs/promises'
 import { state } from './state.js'
 import { HTMLRenderer } from './renderer.js'
@@ -29,19 +30,10 @@ import { setReframeHydrationEnabled, getReframeHydrationEnabled } from './compon
 import RssFeed from './templates/rss-feed.jsx'
 import AtomFeed from './templates/atom-feed.jsx'
 
-const DEFAULT_RSS_PATH = '/rss.xml'
-const DEFAULT_ATOM_PATH = '/atom.xml'
 const DEFAULT_RSS_LIMIT = 10
 
 const isAbsoluteUrl = (value) =>
 	typeof value === 'string' && /^https?:\/\//i.test(value.trim())
-
-const normalizeFeedPath = (value, isAtom) => {
-	if (!value || typeof value !== 'string') return isAtom ? DEFAULT_ATOM_PATH : DEFAULT_RSS_PATH
-	const trimmed = value.trim()
-	if (!trimmed) return isAtom ? DEFAULT_ATOM_PATH : DEFAULT_RSS_PATH
-	return trimmed.startsWith('/') ? trimmed : `/${trimmed}`
-}
 
 const ensureDir = async (dir) => {
 	await mkdir(dir, { recursive: true })
@@ -50,14 +42,7 @@ const ensureDir = async (dir) => {
 const resolveFeedOutputPath = (distDir, path) => {
 	const root = resolve(distDir)
 	const outPath = resolve(root, path.replace(/^\/+/, ''))
-	const relPath = relative(root, outPath)
-	if (
-		!relPath ||
-		isAbsolute(relPath) ||
-		relPath === '..' ||
-		relPath.startsWith('../') ||
-		relPath.startsWith('..\\')
-	) {
+	if (root === outPath || !containsPath(root, outPath)) {
 		throw new Error(`Feed path must resolve to a file inside the output directory: ${path}`)
 	}
 	return outPath
@@ -132,13 +117,13 @@ export const selectFeedPages = (pages, options) => {
 		.slice(0, limit)
 }
 
-export const renderRssFeed = ({ site, items }) => {
+const renderFeed = (template, site, items) => {
 	const prevHydration = getReframeHydrationEnabled()
 	const prevThemeHydration = state.THEME_ENV?.getHydrationEnabled?.()
 	setReframeHydrationEnabled(false)
 	state.THEME_ENV?.setHydrationEnabled?.(false)
 	try {
-		return HTMLRenderer.serialize(HTMLRenderer.c(RssFeed, { site, items }))
+		return HTMLRenderer.serialize(HTMLRenderer.c(template, { site, items }))
 	} finally {
 		setReframeHydrationEnabled(prevHydration)
 		if (prevThemeHydration != null) {
@@ -147,22 +132,7 @@ export const renderRssFeed = ({ site, items }) => {
 	}
 }
 
-export const renderAtomFeed = ({ site, items }) => {
-	const prevHydration = getReframeHydrationEnabled()
-	const prevThemeHydration = state.THEME_ENV?.getHydrationEnabled?.()
-	setReframeHydrationEnabled(false)
-	state.THEME_ENV?.setHydrationEnabled?.(false)
-	try {
-		return HTMLRenderer.serialize(HTMLRenderer.c(AtomFeed, { site, items }))
-	} finally {
-		setReframeHydrationEnabled(prevHydration)
-		if (prevThemeHydration != null) {
-			state.THEME_ENV?.setHydrationEnabled?.(prevThemeHydration)
-		}
-	}
-}
-
-export const generateRssFeed = async (pagesContext, rssContent = null) => {
+export const generateRssFeed = async (pagesContext, rssContent) => {
 	if (!state.RSS_ENABLED) return null
 	const options = state.RSS_OPTIONS || {}
 	const site = pagesContext?.site || state.USER_SITE || {}
@@ -172,7 +142,7 @@ export const generateRssFeed = async (pagesContext, rssContent = null) => {
 		return null
 	}
 	const isAtom = options.atom === true
-	const path = normalizeFeedPath(options.path, isAtom)
+	const path = site.feed.path
 	const now = new Date()
 	const finalSite = {
 		name: site.name,
@@ -180,23 +150,15 @@ export const generateRssFeed = async (pagesContext, rssContent = null) => {
 		description: Object.prototype.hasOwnProperty.call(options, 'description') ? options.description : site.description,
 		language: Object.prototype.hasOwnProperty.call(options, 'language') ? options.language : (site.language || site.lang),
 		url: siteUrl,
-		feedUrl: new URL(path, siteUrl).href,
+		feedUrl: new URL(site.feed.href, siteUrl).href,
 		generator: 'Methanol',
 		lastBuildDate: now.toUTCString(),
 		updated: now.toISOString()
 	}
 	const pages = selectFeedPages(pagesContext?.pages || [], options)
 	const siteOwner = site.owner || null
-	const items = pages
-		.map((page) => ({
-			page,
-			content: rssContent?.get(page.path) ?? rssContent?.get(page.routePath) ?? null
-		}))
-		.map((entry) => buildItem(entry.page, siteUrl, entry.content, isAtom, siteOwner))
-		.filter(Boolean)
-	const xml = isAtom
-		? renderAtomFeed({ site: finalSite, items })
-		: renderRssFeed({ site: finalSite, items })
+	const items = pages.map((page) => buildItem(page, siteUrl, rssContent.get(page.path), isAtom, siteOwner))
+	const xml = renderFeed(isAtom ? AtomFeed : RssFeed, finalSite, items)
 	const outPath = resolveFeedOutputPath(state.DIST_DIR, path)
 	await ensureDir(dirname(outPath))
 	await writeFile(outPath, xml)

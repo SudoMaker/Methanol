@@ -20,15 +20,15 @@
 
 import { readFile } from 'fs/promises'
 import { existsSync } from 'fs'
-import { resolve, relative, isAbsolute, extname, basename, dirname } from 'path'
+import { resolve, isAbsolute, extname, basename, dirname } from 'path'
 import { pathToFileURL, fileURLToPath } from 'url'
+import { containsPath } from './files.js'
 import { mergeRsbuildConfig } from '@rsbuild/core'
 import { projectRequire } from './node-loader.js'
 import { cli, state } from './state.js'
 import { HTMLRenderer } from './renderer.js'
 import { reframeEnv } from './components.js'
 import { env as createEnv } from './reframe.js'
-import { cached, cachedStr } from './utils.js'
 import { normalizeBasePrefix } from './base.js'
 import { resolvePwaOptions } from './pwa.js'
 import defaultTheme from '../themes/default/index.js'
@@ -65,17 +65,6 @@ const resolveOptionalPath = (root, value, fallback) => {
 	return resolveFromRoot(root, value, fallback)
 }
 
-const containsPath = (parent, child) => {
-	if (!parent || !child) return false
-	const relPath = relative(resolve(parent), resolve(child))
-	return relPath === '' || (
-		!isAbsolute(relPath) &&
-		relPath !== '..' &&
-		!relPath.startsWith('../') &&
-		!relPath.startsWith('..\\')
-	)
-}
-
 const assertSafeGeneratedDir = (dir, label) => {
 	if (!dir) return
 	const sourceDirs = [
@@ -95,19 +84,7 @@ const assertSafeGeneratedDir = (dir, label) => {
 	}
 }
 
-const resolveThemeComponentDir = (root, value) => {
-	if (value == null) return null
-	if (value === false) return false
-	return isAbsolute(value) ? value : resolve(root, value)
-}
-
-const resolveThemePagesDir = (root, value) => {
-	if (value == null) return null
-	if (value === false) return false
-	return isAbsolute(value) ? value : resolve(root, value)
-}
-
-const resolveThemePublicDir = (root, value) => {
+const resolveThemeDir = (root, value) => {
 	if (value == null) return null
 	if (value === false) return false
 	return isAbsolute(value) ? value : resolve(root, value)
@@ -235,7 +212,7 @@ const resolveFeedOptions = (config) => {
 	return null
 }
 
-const resolveStarryNightConfig = (value) => {
+export const resolveStarryNightConfig = (value) => {
 	if (value == null) return { enabled: true, options: null }
 	if (typeof value === 'boolean') {
 		return { enabled: value, options: null }
@@ -393,11 +370,6 @@ export const applyConfig = async (config, mode) => {
 	if (userSpecifiedComponentsDir && !existsSync(state.COMPONENTS_DIR)) {
 		throw new Error(`Components directory not found: ${state.COMPONENTS_DIR}`)
 	}
-	const userSpecifiedPublicDir = cli.CLI_ASSETS_DIR != null || hasOwn(config, 'publicDir')
-	if (userSpecifiedPublicDir && state.STATIC_DIR !== false && !existsSync(state.STATIC_DIR)) {
-		state.STATIC_DIR = resolveFromRoot(root, publicDirValue, 'public')
-	}
-	state.USER_PUBLIC_OVERRIDE = userSpecifiedPublicDir
 
 	const themeValue = cli.CLI_THEME || config.theme
 	state.USER_THEME = themeValue ? await resolveTheme(themeValue, root) : await defaultTheme()
@@ -411,54 +383,31 @@ export const applyConfig = async (config, mode) => {
 	state.THEME_ENV = themeEnv
 	reframeEnv.setParent(themeEnv)
 	const themeRoot = state.USER_THEME.root || root
-	const themeComponentDirValue = hasOwn(state.USER_THEME, 'componentsDir')
-		? state.USER_THEME.componentsDir
-		: './components'
-	state.THEME_COMPONENTS_DIR = resolveThemeComponentDir(themeRoot, themeComponentDirValue)
-	const themePagesDirValue = hasOwn(state.USER_THEME, 'pagesDir')
-		? state.USER_THEME.pagesDir
-		: './pages'
-	state.THEME_PAGES_DIR = resolveThemePagesDir(themeRoot, themePagesDirValue)
-	const themePublicDirValue = hasOwn(state.USER_THEME, 'publicDir')
-		? state.USER_THEME.publicDir
-		: './public'
-	state.THEME_PUBLIC_DIR = resolveThemePublicDir(themeRoot, themePublicDirValue)
-	if (hasOwn(state.USER_THEME, 'componentsDir') && state.THEME_COMPONENTS_DIR && !existsSync(state.THEME_COMPONENTS_DIR)) {
-		throw new Error(`Theme components directory not found: ${state.THEME_COMPONENTS_DIR}`)
-	}
-	if (hasOwn(state.USER_THEME, 'pagesDir') && state.THEME_PAGES_DIR && !existsSync(state.THEME_PAGES_DIR)) {
-		throw new Error(`Theme pages directory not found: ${state.THEME_PAGES_DIR}`)
-	}
-	if (hasOwn(state.USER_THEME, 'publicDir') && state.THEME_PUBLIC_DIR && !existsSync(state.THEME_PUBLIC_DIR)) {
-		throw new Error(`Theme public directory not found: ${state.THEME_PUBLIC_DIR}`)
-	}
-
-	// Asset Merging Logic
-	const userAssetsDir = userSpecifiedPublicDir 
-		? resolveFromRoot(root, publicDirValue, 'public')
-		: resolveFromRoot(root, 'public', 'public')
-	
-	const hasUserAssets = existsSync(userAssetsDir)
-	state.USER_ASSETS_DIR = hasUserAssets ? userAssetsDir : null
-	state.THEME_ASSETS_DIR = state.THEME_PUBLIC_DIR && existsSync(state.THEME_PUBLIC_DIR) ? state.THEME_PUBLIC_DIR : null
-
-	if (state.STATIC_DIR !== false) {
-		if (!hasUserAssets) {
-			// Optimization: No user assets, just use theme assets directly
-			state.STATIC_DIR = state.THEME_ASSETS_DIR
-			state.MERGED_ASSETS_DIR = null
-		} else {
-			// We need to merge
-			state.MERGED_ASSETS_DIR = resolve(state.PAGES_DIR || resolve(root, 'pages'), '.methanol/assets')
-			state.STATIC_DIR = state.MERGED_ASSETS_DIR
+	for (const [option, key, label] of [
+		['componentsDir', 'THEME_COMPONENTS_DIR', 'components'],
+		['pagesDir', 'THEME_PAGES_DIR', 'pages'],
+		['publicDir', 'THEME_PUBLIC_DIR', 'public']
+	]) {
+		const explicit = hasOwn(state.USER_THEME, option)
+		const dir = resolveThemeDir(themeRoot, explicit ? state.USER_THEME[option] : label)
+		if (explicit && dir && !existsSync(dir)) {
+			throw new Error(`Theme ${label} directory not found: ${dir}`)
 		}
-	} else {
-		state.STATIC_DIR = false
-		state.MERGED_ASSETS_DIR = null
+		state[key] = dir
 	}
+
+	const userAssets = state.STATIC_DIR
+	state.USER_ASSETS_DIR = userAssets && existsSync(userAssets) ? userAssets : null
+	state.THEME_ASSETS_DIR = state.THEME_PUBLIC_DIR && existsSync(state.THEME_PUBLIC_DIR) ? state.THEME_PUBLIC_DIR : null
+	state.MERGED_ASSETS_DIR = state.USER_ASSETS_DIR ? resolve(state.PAGES_DIR, '.methanol/assets') : null
+	if (userAssets !== false) state.STATIC_DIR = state.MERGED_ASSETS_DIR || state.THEME_ASSETS_DIR
 
 	state.SOURCES = normalizeSources(state.USER_THEME.sources, themeRoot)
 	state.USER_RSBUILD_CONFIG = config.rsbuild || null
+	state.REFUI_COMPILER_MODE = config.refuiCompiler ?? 'template'
+	if (!['template', 'ops', 'preserve'].includes(state.REFUI_COMPILER_MODE)) {
+		throw new Error('refuiCompiler must be "template", "ops" or "preserve"')
+	}
 	state.USER_MDX_CONFIG = config.mdx || null
 	state.RESOLVED_MDX_CONFIG = undefined
 	state.RESOLVED_RSBUILD_CONFIG = undefined
@@ -493,20 +442,12 @@ export const applyConfig = async (config, mode) => {
 			state.PWA_OPTIONS = resolvePwaOptions(true).options
 		}
 	}
-	state.USER_PRE_BUILD_HOOKS = normalizeHooks(config.preBuild)
-	state.USER_POST_BUILD_HOOKS = normalizeHooks(config.postBuild)
-	state.USER_PRE_BUNDLE_HOOKS = normalizeHooks(config.preBundle)
-	state.USER_POST_BUNDLE_HOOKS = normalizeHooks(config.postBundle)
-	state.USER_PRE_WRITE_HOOKS = normalizeHooks(config.preWrite)
-	state.USER_POST_WRITE_HOOKS = normalizeHooks(config.postWrite)
-	state.USER_FINALIZE_HOOKS = normalizeHooks(config.finalize)
-	state.THEME_PRE_BUILD_HOOKS = normalizeHooks(state.USER_THEME?.preBuild)
-	state.THEME_POST_BUILD_HOOKS = normalizeHooks(state.USER_THEME?.postBuild)
-	state.THEME_PRE_BUNDLE_HOOKS = normalizeHooks(state.USER_THEME?.preBundle)
-	state.THEME_POST_BUNDLE_HOOKS = normalizeHooks(state.USER_THEME?.postBundle)
-	state.THEME_PRE_WRITE_HOOKS = normalizeHooks(state.USER_THEME?.preWrite)
-	state.THEME_POST_WRITE_HOOKS = normalizeHooks(state.USER_THEME?.postWrite)
-	state.THEME_FINALIZE_HOOKS = normalizeHooks(state.USER_THEME?.finalize)
+	// User setup wraps the theme. Teardown runs in the opposite order.
+	for (const name of ['preBuild', 'preBundle', 'preWrite', 'postBundle', 'postWrite', 'finalize', 'postBuild']) {
+		const user = normalizeHooks(config[name])
+		const theme = normalizeHooks(state.USER_THEME[name])
+		state.hooks[name] = name.startsWith('pre') ? [...user, ...theme] : [...theme, ...user]
+	}
 	if (hasOwn(config, 'gfm')) {
 		state.GFM_ENABLED = config.gfm !== false
 	}
@@ -614,9 +555,9 @@ export const resolveUserRsbuildConfig = async (command) => {
 	return state.RESOLVED_RSBUILD_CONFIG
 }
 
-export const resolveBasePrefix = cached(() => normalizeBasePrefix(state.BUILD_BASE || state.SITE_BASE || '/'))
+export const resolveBasePrefix = () => normalizeBasePrefix(state.BUILD_BASE || state.SITE_BASE || '/')
 
-export const withBase = cachedStr((value) => {
+export const withBase = (value) => {
 	if (!value || typeof value !== 'string') return value
 	if (
 		value.startsWith('http://') ||
@@ -632,4 +573,50 @@ export const withBase = cachedStr((value) => {
 	const prefix = resolveBasePrefix()
 	if (!prefix || value.startsWith(`${prefix}/`)) return value
 	return `${prefix}${value}`
-})
+}
+
+export const createSite = () => {
+	const userSite = state.USER_SITE || {}
+	const siteBase = state.BUILD_BASE ?? userSite.base ?? null
+	const feedPathValue = state.RSS_OPTIONS?.path
+	const isAtomFeed = Boolean(state.RSS_OPTIONS?.atom)
+	const defaultFeedPath = isAtomFeed ? '/atom.xml' : '/rss.xml'
+	const feedPath = typeof feedPathValue === 'string' && feedPathValue.trim()
+		? (feedPathValue.trim().startsWith('/') ? feedPathValue.trim() : `/${feedPathValue.trim()}`)
+		: defaultFeedPath
+	const feed = state.RSS_ENABLED
+		? {
+				enabled: true,
+				atom: isAtomFeed,
+				path: feedPath,
+				href: withBase(feedPath)
+			}
+		: { enabled: false }
+	const pwa = state.PWA_ENABLED
+		? {
+				enabled: true,
+				manifestPath: '/manifest.webmanifest',
+				manifestHref: withBase('/manifest.webmanifest')
+			}
+		: { enabled: false }
+	return {
+		...userSite,
+		base: siteBase,
+		name: state.SITE_NAME,
+		owner: state.SITE_OWNER,
+		root: state.ROOT_DIR,
+		pagesDir: state.PAGES_DIR,
+		componentsDir: state.COMPONENTS_DIR,
+		publicDir: state.STATIC_DIR,
+		distDir: state.DIST_DIR,
+		mode: state.CURRENT_MODE,
+		pagefind: {
+			enabled: state.PAGEFIND_ENABLED,
+			options: state.PAGEFIND_OPTIONS || null,
+			build: state.PAGEFIND_BUILD || null
+		},
+		feed,
+		pwa,
+		generatedAt: new Date().toISOString()
+	}
+}

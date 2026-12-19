@@ -22,6 +22,8 @@ import { readdir, stat, lstat, copyFile, mkdir, symlink, rm, link } from 'fs/pro
 import { existsSync } from 'fs'
 import { resolve, dirname, parse } from 'path'
 
+import { state } from './state.js'
+
 const ensureDir = async (dir) => {
 	await mkdir(dir, { recursive: true })
 }
@@ -93,7 +95,9 @@ const restoreThemeAsset = async (themePath, targetPath) => {
 	return 'restored theme asset'
 }
 
-export const preparePublicAssets = async ({ themeDir, userDir, targetDir }) => {
+export const preparePublicAssets = async () => {
+	if (!state.STATIC_DIR || !state.MERGED_ASSETS_DIR) return
+	const { THEME_ASSETS_DIR: themeDir, USER_ASSETS_DIR: userDir, MERGED_ASSETS_DIR: targetDir } = state
 	if (existsSync(targetDir)) {
 		await rm(targetDir, { recursive: true, force: true })
 	}

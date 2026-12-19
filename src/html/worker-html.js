@@ -24,8 +24,9 @@ import { resolve } from 'path'
 import { Parser } from 'htmlparser2'
 import { state } from '../state.js'
 import { resolveBasePrefix } from '../config.js'
+import { escapeAttribute } from 'entities'
+import { hashMd5 } from '../files.js'
 import {
-	hashMd5,
 	splitUrlParts,
 	isExternalUrl,
 	resolveManifestKey,
@@ -51,27 +52,23 @@ const ensureInlineDir = async () => {
 
 const applyPatches = (html, patches = []) => {
 	if (!patches.length) return html
-	const sorted = patches
-		.filter((patch) => patch && typeof patch.start === 'number' && typeof patch.end === 'number')
-		.sort((a, b) => (b.start - a.start) || (b.end - a.end))
-	let out = html
-	for (const patch of sorted) {
-		out = `${out.slice(0, patch.start)}${patch.text ?? ''}${out.slice(patch.end)}`
+	const chunks = []
+	let cursor = 0
+	for (const { start, end, text } of patches.sort((a, b) => a.start - b.start || b.end - a.end)) {
+		if (start < cursor) continue
+		chunks.push(html.slice(cursor, start), text)
+		cursor = end
 	}
-	return out
+	chunks.push(html.slice(cursor))
+	return chunks.join('')
 }
-
-const escapeAttr = (value) =>
-	String(value ?? '')
-		.replace(/&/g, '&amp;')
-		.replace(/"/g, '&quot;')
 
 const serializeAttrs = (attrs = {}) => {
 	const entries = Object.entries(attrs)
 		.filter(([name, value]) => name && value != null)
 		.map(([name, value]) => {
 			if (value === '') return name
-			return `${name}="${escapeAttr(value)}"`
+			return `${name}="${escapeAttribute(value)}"`
 		})
 	return entries.length ? ` ${entries.join(' ')}` : ''
 }
@@ -84,18 +81,12 @@ const serializeTag = (tag, attrs = {}, { closeTag = false } = {}) => {
 	return `<${tag}${attrText}>`
 }
 
-const rewriteInlineScripts = async (html, routePath) => {
+const rewriteInlineScripts = async (html) => {
 	const basePrefix = resolveBasePrefix()
 	const inlineDir = resolve(resolveMethanolDir(), 'inline')
 	const patches = []
 	const inlineScripts = []
 	let current = null
-	const resolveTagEnd = (index) => {
-		if (typeof index !== 'number') return index
-		if (html[index] === '>') return index + 1
-		const next = html.indexOf('>', index)
-		return next >= 0 ? next + 1 : index + 1
-	}
 
 	const parser = new Parser(
 		{
@@ -108,6 +99,7 @@ const rewriteInlineScripts = async (html, routePath) => {
 					return
 				}
 				current = {
+					attrs,
 					start: parser.startIndex,
 					end: null,
 					content: ''
@@ -120,13 +112,13 @@ const rewriteInlineScripts = async (html, routePath) => {
 			},
 			onclosetag(name) {
 				if (name !== 'script' || !current) return
-				current.end = resolveTagEnd(parser.endIndex)
+				current.end = parser.endIndex + 1
 				inlineScripts.push(current)
 				current = null
 			}
 		},
 		{
-			decodeEntities: false,
+			decodeEntities: true,
 			lowerCaseTags: true,
 			lowerCaseAttributeNames: true
 		}
@@ -134,10 +126,6 @@ const rewriteInlineScripts = async (html, routePath) => {
 
 	parser.write(html)
 	parser.end()
-
-	if (!inlineScripts.length) {
-		return { html, changed: false }
-	}
 
 	for (const entry of inlineScripts) {
 		const content = entry.content || ''
@@ -147,29 +135,32 @@ const rewriteInlineScripts = async (html, routePath) => {
 		const fsPath = resolve(inlineDir, filename)
 		await writeFile(fsPath, content)
 		const publicPath = `/.methanol/inline/${filename}`
-		const srcAttr = `src="${joinBasePrefix(basePrefix, publicPath)}"`
-		const replacement = `<script type="module" crossorigin ${srcAttr}></script>`
+		const replacement = serializeTag('script', {
+			...entry.attrs,
+			crossorigin: entry.attrs.crossorigin ?? '',
+			src: joinBasePrefix(basePrefix, publicPath)
+		}, { closeTag: true })
 		patches.push({ start: entry.start, end: entry.end, text: replacement })
 	}
 
-	if (!patches.length) {
-		return { html, changed: false }
-	}
-	return { html: applyPatches(html, patches), changed: true }
+	return applyPatches(html, patches)
 }
 
-const buildRewritePlan = async (html, routePath) => {
+const parseSrcset = (value = '') =>
+	value
+		.split(',')
+		.map((entry) => entry.trim())
+		.filter(Boolean)
+		.map((entry) => {
+			const [url, ...rest] = entry.split(/\s+/)
+			return { url, descriptor: rest.join(' ') }
+		})
+
+const buildRewritePlan = (html, routePath) => {
 	const basePrefix = resolveBasePrefix()
-	const staticDir = state.STATIC_DIR
 	const scripts = new Set()
 	const styles = new Set()
 	const assets = new Set()
-	const resolveTagEnd = (index) => {
-		if (typeof index !== 'number') return index
-		if (html[index] === '>') return index + 1
-		const next = html.indexOf('>', index)
-		return next >= 0 ? next + 1 : index + 1
-	}
 	const plan = {
 		headEndOffset: null,
 		scripts: [],
@@ -177,25 +168,12 @@ const buildRewritePlan = async (html, routePath) => {
 		icons: [],
 		media: []
 	}
-	const parseSrcset = (value = '') =>
-		value
-			.split(',')
-			.map((entry) => entry.trim())
-			.filter(Boolean)
-			.map((entry) => {
-				const [url, ...rest] = entry.split(/\s+/)
-				return { url, descriptor: rest.join(' ') }
-			})
-
 	const addAsset = (rawValue) => {
 		if (!rawValue || isExternalUrl(rawValue)) return
 		const resolved = resolveManifestKey(rawValue, basePrefix, routePath)
 		const resolvedPath = resolved?.resolvedPath
 		if (!resolvedPath || resolvedPath === '/') return
-		if (staticDir && resolvedPath.startsWith('/')) {
-			const publicCandidate = resolve(staticDir, resolvedPath.slice(1))
-			if (existsSync(publicCandidate)) return
-		}
+		if (isStaticPath(resolvedPath)) return
 		assets.add(resolvedPath)
 	}
 
@@ -205,7 +183,7 @@ const buildRewritePlan = async (html, routePath) => {
 			onopentag(name, attrs) {
 				const tag = name?.toLowerCase?.() || name
 				const start = parser.startIndex
-				const end = resolveTagEnd(parser.endIndex)
+				const end = parser.endIndex + 1
 
 				if (tag === 'script') {
 					const type = (attrs?.type || '').toLowerCase()
@@ -223,7 +201,7 @@ const buildRewritePlan = async (html, routePath) => {
 						manifestKey: resolved?.key
 					}
 					scriptStack.push(entry)
-					if (entry.resolvedPath) {
+					if (entry.resolvedPath && !isStaticPath(entry.resolvedPath)) {
 						scripts.add(entry.resolvedPath)
 					}
 					return
@@ -234,8 +212,8 @@ const buildRewritePlan = async (html, routePath) => {
 					const href = attrs?.href
 					if (rel.includes('stylesheet')) {
 						const resolved = href ? resolveManifestKey(href, basePrefix, routePath) : null
-						if (resolved?.resolvedPath && !isStaticPath(resolved.resolvedPath)) {
-							styles.add(resolved.resolvedPath)
+						if (resolved?.resolvedPath) {
+							if (!isStaticPath(resolved.resolvedPath)) styles.add(resolved.resolvedPath)
 							plan.styles.push({
 								tag,
 								attrs: { ...(attrs || {}) },
@@ -276,7 +254,8 @@ const buildRewritePlan = async (html, routePath) => {
 					if (poster) addAsset(poster)
 					const srcset = attrs?.srcset
 					if (srcset) {
-						for (const item of parseSrcset(srcset)) {
+						entry.candidates = parseSrcset(srcset)
+						for (const item of entry.candidates) {
 							addAsset(item.url)
 						}
 					}
@@ -285,17 +264,18 @@ const buildRewritePlan = async (html, routePath) => {
 					}
 				}
 			},
-			onclosetag(name) {
+			onclosetag(name, implied) {
+				if (name === 'head' && !implied) plan.headEndOffset = parser.startIndex
 				const tag = name?.toLowerCase?.() || name
 				if (tag !== 'script') return
 				const entry = scriptStack.pop()
 				if (!entry || !entry.resolvedPath) return
-				entry.end = resolveTagEnd(parser.endIndex)
+				entry.end = parser.endIndex + 1
 				plan.scripts.push(entry)
 			}
 		},
 		{
-			decodeEntities: false,
+			decodeEntities: true,
 			lowerCaseTags: true,
 			lowerCaseAttributeNames: true
 		}
@@ -305,9 +285,9 @@ const buildRewritePlan = async (html, routePath) => {
 	parser.end()
 
 	return {
-		// V8 memory optimization: this blocks v8 from referencing string fragments
-		// from potentially big html strings, which could leaad to GBs of memory leak
-		plan: JSON.parse(JSON.stringify(plan)),
+		// Detach parser substrings so a small rewrite plan cannot retain the
+		// entire source HTML while the bundler runs.
+		plan: structuredClone(plan),
 		scan: {
 			scripts: Array.from(scripts),
 			styles: Array.from(styles),
@@ -316,39 +296,51 @@ const buildRewritePlan = async (html, routePath) => {
 	}
 }
 
-export const scanRenderedHtml = async (html, routePath, options = null) => {
-	const inline = options?.rewriteInline === false
-		? { html, changed: false }
-		: await rewriteInlineScripts(html, routePath)
-	const nextHtml = inline.html
-	const { plan, scan } = await buildRewritePlan(nextHtml, routePath)
-	return {
-		html: nextHtml,
-		changed: inline.changed,
-		plan,
-		scan
-	}
+export const scanRenderedHtml = async (html, routePath, { rewriteInline = true } = {}) => {
+	if (rewriteInline) html = await rewriteInlineScripts(html)
+	return { html, ...buildRewritePlan(html, routePath) }
 }
 
-export const resolveManifestEntry = (manifest, key) => {
+const resolveManifestEntry = (manifest, key) => {
 	if (!manifest || !key) return null
 	if (manifest[key]) return manifest[key]
 	if (manifest[`/${key}`]) return manifest[`/${key}`]
 	return null
 }
 
-export const rewriteHtmlByPlan = (
-	html,
-	plan,
-	routePath,
-	basePrefix,
-	manifest,
-	scriptMap,
-	styleMap,
-	commonScripts,
-	commonEntry
-) => {
-	if (!plan) return html
+export const createRewriteResources = (manifest, { entryModules, commonScripts, commonScriptEntry }) => {
+	const scriptMap = new Map()
+	const styleMap = new Map()
+	for (const module of entryModules) {
+		if (!module?.publicPath || !module?.manifestKey) continue
+		const manifestEntry = resolveManifestEntry(manifest, module.manifestKey)
+		if (!manifestEntry?.file) continue
+		if (module.kind === 'script') {
+			scriptMap.set(module.publicPath, {
+				file: manifestEntry.file,
+				js: manifestEntry.js || null,
+				css: manifestEntry.css || null
+			})
+		}
+		if (module.kind === 'style') {
+			const cssFile = manifestEntry.css?.[0] || (manifestEntry.file.endsWith('.css') ? manifestEntry.file : null)
+			if (cssFile) {
+				styleMap.set(module.publicPath, { file: cssFile, css: manifestEntry.css || null })
+			}
+		}
+	}
+	return {
+		manifest,
+		basePrefix: resolveBasePrefix(),
+		scriptMap,
+		styleMap,
+		commonScripts: new Set(commonScripts),
+		commonEntry: resolveManifestEntry(manifest, commonScriptEntry?.manifestKey)
+	}
+}
+
+export const rewriteHtmlContent = (html, plan, routePath, resources) => {
+	const { manifest, basePrefix, scriptMap, styleMap, commonScripts, commonEntry } = resources
 	const holes = []
 	const cssFiles = new Set()
 	const linkedHrefs = new Set()
@@ -400,11 +392,7 @@ export const rewriteHtmlByPlan = (
 	}
 
 	for (const entry of plan.scripts || []) {
-		const src = entry?.src || entry?.attrs?.src
-		if (!src) continue
-		const resolved = resolveManifestKey(src, basePrefix, routePath)
-		const publicPath = resolved?.resolvedPath
-		if (!publicPath) continue
+		const { src, resolvedPath: publicPath } = entry
 		const attrs = { ...(entry.attrs || {}) }
 		if (!attrs.crossorigin) {
 			attrs.crossorigin = ''
@@ -427,7 +415,11 @@ export const rewriteHtmlByPlan = (
 			continue
 		}
 		const entryInfo = scriptMap.get(publicPath)
-		if (!entryInfo?.file) continue
+		if (!entryInfo?.file) {
+			const updated = resolveAssetValue(src)
+			if (updated) replaceTag(entry, 'script', { ...entry.attrs, src: updated }, { closeTag: true })
+			continue
+		}
 		replaceScriptEntry(entry, attrs, entryInfo, splitUrlParts(src).suffix)
 		if (Array.isArray(entryInfo.css)) {
 			for (const css of entryInfo.css) {
@@ -437,50 +429,15 @@ export const rewriteHtmlByPlan = (
 	}
 
 	for (const entry of plan.styles || []) {
-		const href = entry?.href || entry?.attrs?.href
-		if (!href) continue
-		const resolved = resolveManifestKey(href, basePrefix, routePath)
-		const publicPath = resolved?.resolvedPath
-		if (!publicPath) continue
-		const attrs = { ...(entry.attrs || {}) }
-		const entryInfo = styleMap.get(publicPath)
-		if (!entryInfo?.file) {
-			const manifestEntry = resolveManifestEntry(manifest, resolved.key)
-			const cssFile = manifestEntry?.css?.[0] || (manifestEntry?.file?.endsWith('.css') ? manifestEntry.file : null)
-			if (cssFile) {
-				const newHref = joinBasePrefix(basePrefix, cssFile) + splitUrlParts(href).suffix
-				attrs.href = newHref
-				replaceTag(entry, 'link', attrs)
-				linkedHrefs.add(newHref)
-				if (Array.isArray(manifestEntry?.css) && manifestEntry.css.length > 1) {
-					for (const css of manifestEntry.css.slice(1)) {
-						cssFiles.add(css)
-					}
-				}
-				continue
-			}
-			if (cssFiles.size) {
-				const [fallbackCss] = Array.from(cssFiles)
-				if (fallbackCss) {
-					const newHref = joinBasePrefix(basePrefix, fallbackCss) + splitUrlParts(href).suffix
-					attrs.href = newHref
-					replaceTag(entry, 'link', attrs)
-					linkedHrefs.add(newHref)
-					continue
-				}
-			}
-			linkedHrefs.add(href)
-			continue
-		}
-		const newHref = joinBasePrefix(basePrefix, entryInfo.file) + splitUrlParts(href).suffix
-		attrs.href = newHref
-		replaceTag(entry, 'link', attrs)
-		linkedHrefs.add(newHref)
-		if (Array.isArray(entryInfo.css)) {
-			for (const css of entryInfo.css) {
-				cssFiles.add(css)
-			}
-		}
+		const { href, attrs, resolvedPath, manifestKey } = entry
+		const entryInfo = styleMap.get(resolvedPath) || resolveManifestEntry(manifest, manifestKey)
+		const file = entryInfo?.css?.[0] || entryInfo?.file
+		const newHref = file
+			? joinBasePrefix(basePrefix, file) + splitUrlParts(href).suffix
+			: resolveAssetValue(href)
+		if (newHref) replaceTag(entry, 'link', { ...attrs, href: newHref })
+		linkedHrefs.add(newHref || href)
+		for (const css of entryInfo?.css || []) cssFiles.add(css)
 	}
 
 	for (const entry of plan.icons || []) {
@@ -493,60 +450,25 @@ export const rewriteHtmlByPlan = (
 		replaceTag(entry, 'link', attrs)
 	}
 
-	const parseSrcset = (value = '') =>
-		value
-			.split(',')
-			.map((entry) => entry.trim())
-			.filter(Boolean)
-			.map((entry) => {
-				const [url, ...rest] = entry.split(/\s+/)
-				return { url, descriptor: rest.join(' ') }
-			})
-
 	for (const entry of plan.media || []) {
 		if (!entry?.attrs) continue
 		const attrs = { ...(entry.attrs || {}) }
 		let touched = false
-		if (attrs.src) {
-			const updated = resolveAssetValue(attrs.src)
+		for (const key of ['src', 'poster']) {
+			if (!attrs[key]) continue
+			const updated = resolveAssetValue(attrs[key])
 			if (updated) {
-				attrs.src = updated
+				attrs[key] = updated
 				touched = true
 			}
 		}
-		if (attrs.poster) {
-			const updated = resolveAssetValue(attrs.poster)
-			if (updated) {
-				attrs.poster = updated
-				touched = true
-			}
-		}
-		if (attrs.srcset) {
-			const updated = []
-			let changed = false
-			for (const item of parseSrcset(attrs.srcset)) {
-				if (!item.url || isExternalUrl(item.url)) {
-					updated.push([item.url, item.descriptor].filter(Boolean).join(' '))
-					continue
-				}
-				const resolved = resolveManifestKey(item.url, basePrefix, routePath)
-				if (!resolved?.resolvedPath) {
-					updated.push([item.url, item.descriptor].filter(Boolean).join(' '))
-					continue
-				}
-				const manifestEntry = resolveManifestEntry(manifest, resolved.key)
-				if (!manifestEntry?.file) {
-					updated.push([item.url, item.descriptor].filter(Boolean).join(' '))
-					continue
-				}
-				const rewritten = joinBasePrefix(basePrefix, manifestEntry.file) + splitUrlParts(item.url).suffix
-				updated.push([rewritten, item.descriptor].filter(Boolean).join(' '))
-				changed = true
-			}
-			if (changed) {
-				attrs.srcset = updated.join(', ')
-				touched = true
-			}
+		if (entry.candidates) {
+			const updated = entry.candidates.map(({ url, descriptor }) => {
+				const value = resolveAssetValue(url)
+				if (value) touched = true
+				return [value || url, descriptor].filter(Boolean).join(' ')
+			})
+			if (touched) attrs.srcset = updated.join(', ')
 		}
 		if (touched) {
 			replaceTag(entry, entry.tag || 'img', attrs)
@@ -558,57 +480,15 @@ export const rewriteHtmlByPlan = (
 		for (const css of Array.from(cssFiles)) {
 			const href = joinBasePrefix(basePrefix, css)
 			if (linkedHrefs.has(href)) continue
-			if (html.includes(`href="${href}"`) || html.includes(`href='${href}'`)) continue
-			snippets.push(`<link rel="stylesheet" href="${href}">`)
+			snippets.push(serializeTag('link', { rel: 'stylesheet', href }))
 		}
 		if (snippets.length) {
-			let insertAt = typeof plan.headEndOffset === 'number' ? plan.headEndOffset : null
-			if (insertAt == null) {
-				const index = html.indexOf('</head>')
-				if (index >= 0) insertAt = index
-			}
+			const insertAt = plan.headEndOffset
 			if (insertAt != null) {
 				addHole(insertAt, insertAt, snippets.join(''))
 			}
 		}
 	}
 
-	if (!holes.length) return html
-	const sorted = holes.sort((a, b) => (a.start - b.start) || (b.end - a.end))
-	const chunks = []
-	const fills = []
-	let cursor = 0
-	for (const hole of sorted) {
-		if (hole.start < cursor) continue
-		chunks.push(html.slice(cursor, hole.start))
-		fills.push(hole.text ?? '')
-		cursor = hole.end
-	}
-	chunks.push(html.slice(cursor))
-	return String.raw({ raw: chunks }, ...fills)
-}
-
-export const rewriteHtmlContent = (
-	html,
-	plan,
-	routePath,
-	basePrefix,
-	manifest,
-	scriptMap,
-	styleMap,
-	commonScripts,
-	commonEntry
-) => {
-	if (!plan) return html
-	return rewriteHtmlByPlan(
-		html,
-		plan,
-		routePath,
-		basePrefix,
-		manifest,
-		scriptMap,
-		styleMap,
-		commonScripts,
-		commonEntry
-	)
+	return applyPatches(html, holes)
 }
