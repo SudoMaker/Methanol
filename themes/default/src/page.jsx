@@ -56,13 +56,19 @@ const PAGE_TEMPLATE = async ({ PageContent, ExtraHead, components, ctx, withBase
 	const siblings = page.getSiblings()
 	const prevPage = siblings?.prev || null
 	const nextPage = siblings?.next || null
-	const languageCode = pageFrontmatter.langCode ?? rootFrontmatter.langCode ?? ctx.language?.code ?? 'en'
+	const languageCode = pageFrontmatter.langCode ?? ctx.language?.code ?? rootFrontmatter.langCode ?? 'en'
 	const htmlLang = typeof languageCode === 'string' && languageCode.trim() ? languageCode : 'en'
 	const pagefindEnabled = ctx.site.pagefind?.enabled !== false
 	const repoBase = ctx.site.repoBase
 	const sourceUrl = pageFrontmatter.sourceURL
 	const editUrl = sourceUrl || (repoBase && page.relativePath ? new URL(page.relativePath, repoBase).href : null)
 	const updated = page.stats?.updatedAt
+	const navigation = ctx.site.navigation
+	const root = pagesTree.find(node => node.isIndex && !node.dir)
+	// A hidden branch is visible only to the page that needs it.
+	const hiddenBranch = page.hiddenByParent && page.hiddenByParent !== root?.routePath
+	const share = ctx.site.mode === 'production' && navigation !== 'static' && !baseHref && !hiddenBranch && (!page.hidden || page.isRoot)
+	const fragment = share ? await ctx.sharedMarkup(pagesTree, () => renderNavTree(pagesTree, root?.routePath || '/')) : null
 
 	return (
 		<>
@@ -76,7 +82,7 @@ const PAGE_TEMPLATE = async ({ PageContent, ExtraHead, components, ctx, withBase
 					<title>
 						{title} | {siteName}
 					</title>
-					{baseHref ? <base href={baseHref} /> : null}
+					{baseHref && navigation !== 'app' ? <base href={baseHref} /> : null}
 					{favicon ? <link rel="icon" href={withBase(favicon)} /> : null}
 					<meta name="description" content={excerpt} />
 					{ogTitle ? <meta property="og:title" content={ogTitle} /> : null}
@@ -99,19 +105,21 @@ const PAGE_TEMPLATE = async ({ PageContent, ExtraHead, components, ctx, withBase
 					<a class="skip-link" href="#main">Skip to content</a>
 					<Header ctx={ctx} siteName={siteName} logo={withBase(logo)} home={ctx.language?.routeHref || withBase('/')} components={components} hasToc={hasToc} />
 					<div class={layoutClass}>
-						<nav class="sidebar" id="site-nav" aria-label="Documentation">
-							<div class="nav-scroll" data-root={pagesTree.find(node => node.isIndex && !node.dir)?.routeHref || withBase('/')}>
+						<nav class="sidebar" id="site-nav" aria-label="Documentation" data-methanol-persist={fragment}>
+							<div class="nav-scroll" data-root={root?.routeHref || withBase('/')}>
 								<div class="panel-title">
 									<svg viewBox="0 0 24 24" aria-hidden="true">
 										<path d="M12 6Q7 3 2 5v14q5-2 10 1q5-3 10-1V5q-5-2-10 1v14" />
 									</svg>
 									Documentation
 								</div>
-								<ul data-depth="0">{await renderNavTree(pagesTree, page.routePath)}</ul>
+								<ul data-depth="0" data-methanol-fragment={fragment}>
+									{fragment && navigation === 'app' ? null : await renderNavTree(pagesTree, page.routePath)}
+								</ul>
 							</div>
 							<SidebarTools ctx={ctx} />
 						</nav>
-						<main id="main" class="main-content">
+						<main id="main" class="main-content" data-methanol-outlet={fragment ? '' : null}>
 							<article class="prose" data-pagefind-body={pagefindEnabled ? '' : null}>
 								<PageContent />
 							</article>
@@ -142,7 +150,7 @@ const PAGE_TEMPLATE = async ({ PageContent, ExtraHead, components, ctx, withBase
 							</footer>
 						</main>
 						{hasToc ? (
-							<nav id="page-nav" aria-label="On this page">
+							<nav id="page-nav" aria-label="On this page" data-methanol-outlet={fragment ? '' : null}>
 								<div class="panel-title">
 									<svg viewBox="0 0 24 24" aria-hidden="true">
 										<path d="M3 6h18M3 12h12M3 18h15" />

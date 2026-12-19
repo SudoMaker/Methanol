@@ -25,7 +25,8 @@ applyTheme(readPreference('methanol-theme') || systemTheme)
 const accent = readPreference('methanol-accent')
 if (accent && accent !== 'default') document.documentElement.classList.add('accent-' + accent)
 
-;(function initPrefetch() {
+const inPlace = document.querySelector('meta[name="methanol-navigation"]')
+if (!inPlace) {
 	const prefetched = new Set()
 	const canPrefetch = (anchor) => {
 		if (!anchor || !anchor.href) return false
@@ -53,10 +54,10 @@ if (accent && accent !== 'default') document.documentElement.classList.add('acce
 		document.head.appendChild(link)
 	}
 	document.addEventListener('pointerover', onHover, { capture: true, passive: true })
-})()
+}
 
-// Keep a single, server-rendered navigation tree at every width.
-if ('popover' in HTMLElement.prototype) {
+function preparePanels(signal) {
+	if (!('popover' in HTMLElement.prototype)) return
 	for (const [id, query] of [['site-nav', '(max-width: 50rem)'], ['page-nav', '(max-width: 68rem)']]) {
 		const panel = document.getElementById(id)
 		if (!panel) continue
@@ -67,18 +68,24 @@ if ('popover' in HTMLElement.prototype) {
 			panel.toggleAttribute('popover', media.matches)
 		}
 		sync()
-		media.addEventListener('change', sync)
+		media.addEventListener('change', sync, { signal })
 		panel.addEventListener('beforetoggle', (event) => {
 			if (event.newState === 'open') panel.classList.add('can-slide')
-		})
+		}, { signal })
 		panel.addEventListener('click', (event) => {
 			if (panel.matches(':popover-open') && event.target.closest('a')) panel.hidePopover()
-		})
+		}, { signal })
 	}
 }
 
-const navigation = document.querySelector('.nav-scroll')
-if (navigation) {
+function prepareNavigation(signal) {
+	const navigation = document.querySelector('.nav-scroll')
+	if (!navigation) return
+	const route = document.querySelector('meta[name="methanol-navigation"]')?.dataset.route
+	if (route) {
+		navigation.querySelector('[aria-current]')?.removeAttribute('aria-current')
+		navigation.querySelector(`a[href="${CSS.escape(route)}"]`)?.setAttribute('aria-current', 'page')
+	}
 	const key = 'methanol-nav:' + navigation.dataset.root
 	const groups = navigation.querySelectorAll('details[data-route]')
 	const active = navigation.querySelector('[aria-current="page"]')
@@ -93,7 +100,8 @@ if (navigation) {
 	let reveal = active && active.pathname !== saved?.page
 	for (const group of groups) {
 		const open = saved?.groups?.[group.dataset.route]
-		if (open !== undefined) group.open = open || (reveal && group.contains(activeList))
+		if (open !== undefined) group.open = open
+		if (reveal && group.contains(activeList)) group.open = true
 	}
 
 	let top = saved?.top ?? 0
@@ -116,11 +124,12 @@ if (navigation) {
 	restore()
 	// Animate user toggles only after the saved groups have been laid out.
 	navigation.classList.add('is-ready')
-	new ResizeObserver(restore).observe(navigation)
+	const observer = new ResizeObserver(restore)
+	observer.observe(navigation)
 	navigation.addEventListener('scroll', () => {
 		if (navigation.clientHeight) top = navigation.scrollTop
-	}, { passive: true })
-	window.addEventListener('pagehide', () => {
+	}, { passive: true, signal })
+	const save = () => {
 		const state = {
 			page: active?.pathname,
 			top: navigation.clientHeight ? navigation.scrollTop : top,
@@ -129,5 +138,22 @@ if (navigation) {
 		try {
 			sessionStorage.setItem(key, JSON.stringify(state))
 		} catch {}
-	})
+	}
+	window.addEventListener('pagehide', save, { signal })
+	signal?.addEventListener('abort', () => {
+		observer.disconnect()
+		save()
+	}, { once: true })
 }
+
+function prepare({ signal } = {}) {
+	preparePanels(signal)
+	prepareNavigation(signal)
+}
+
+if (inPlace) {
+	document.addEventListener('methanol:prepare', event => {
+		applyTheme(document.documentElement.classList.contains('dark') ? 'dark' : 'light')
+		prepare(event.detail)
+	})
+} else prepare()

@@ -23,7 +23,7 @@ export const Header = ({ ctx, siteName, logo, home, components, hasToc }) => {
 	const { pagefind } = ctx.site
 
 	return (
-		<header class="site-header">
+		<header class="site-header" data-methanol-persist={ctx.site.navigation === 'static' ? null : JSON.stringify([home, logo, hasToc])}>
 			<div class="toolbar">
 				<button class="menu-toggle" popovertarget="site-nav" aria-label="Documentation menu">
 					<svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18" /></svg>

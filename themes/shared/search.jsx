@@ -22,11 +22,17 @@ import { signal, For, If, onDispose } from 'refui'
 
 const PAGE_SIZE = 10
 let pagefind
+let language
 
-async function initPagefind(options) {
+async function initPagefind(options, previous) {
 	const { loadPagefind } = await import('methanol:pagefind-loader')
 	const engine = await loadPagefind()
 	if (!engine) throw new Error('Pagefind index unavailable')
+	// The Pagefind module survives a language switch in the same document.
+	if (previous) {
+		await previous.catch(() => {})
+		await engine.destroy()
+	}
 	await engine.options?.({ excerptLength: 30, ...options })
 	await engine.init?.()
 	return engine
@@ -55,7 +61,10 @@ export default function ({ options, placeholder = 'Search documentation' }) {
 		hasMore.value = false
 		try {
 			if (!request.handles) {
-				pagefind ??= initPagefind(options)
+				if (language !== document.documentElement.lang) {
+					language = document.documentElement.lang
+					pagefind = initPagefind(options, pagefind)
+				}
 				const engine = await pagefind
 				if (current !== request) return
 				const response = await engine.search(request.query)
@@ -105,10 +114,12 @@ export default function ({ options, placeholder = 'Search documentation' }) {
 		}
 	}
 	window.addEventListener('keydown', shortcutHandler)
+	document.addEventListener('methanol:cleanup', close)
 	onDispose(() => {
 		clearTimeout(timer)
 		current = null
 		window.removeEventListener('keydown', shortcutHandler)
+		document.removeEventListener('methanol:cleanup', close)
 	})
 
 	const navigate = (event) => {
