@@ -18,7 +18,7 @@
  * under the License.
  */
 
-import { createHash } from 'crypto'
+import { hashMd5, mapConcurrent } from './files.js'
 import { existsSync } from 'fs'
 import { readFile, writeFile } from 'fs/promises'
 import { resolve } from 'path'
@@ -102,25 +102,10 @@ export const resolvePrecacheOptions = (input) => {
 	}
 }
 
-const hashMd5 = (value) => createHash('md5').update(value).digest('hex')
-
 const joinBase = (prefix, value) => {
 	if (!prefix) return value
 	if (value === prefix || value.startsWith(`${prefix}/`)) return value
 	return `${prefix}${value}`
-}
-
-const mapConcurrent = async (items, limit, mapper) => {
-	const results = new Array(items.length)
-	let cursor = 0
-	const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-		while (cursor < items.length) {
-			const index = cursor++
-			results[index] = await mapper(items[index], index)
-		}
-	})
-	await Promise.all(workers)
-	return results
 }
 
 const isRootOrAssets = (relativePath) => {
@@ -223,10 +208,8 @@ export const buildPrecacheManifest = async ({ distDir, options }) => {
 		const priority = resolvePriority(normalized, buckets)
 		return { url, revision, priority }
 	})).filter(Boolean)
-	entries.sort((a, b) => {
-		if (a.priority !== b.priority) return a.priority - b.priority
-		return a.url.localeCompare(b.url)
-	})
+	// mapConcurrent preserves the sorted filenames within each priority.
+	entries.sort((a, b) => a.priority - b.priority)
 	if (precache.limit && entries.length > precache.limit) {
 		entries.length = precache.limit
 	}

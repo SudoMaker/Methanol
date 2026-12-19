@@ -124,52 +124,38 @@ async function getManifestIndex() {
 	return manifestIndexPromise
 }
 
-// Precache prioritized entries during install
+// An installing worker and the active worker share the same checkpoint.
+function withManifestLock(task) {
+	return navigator.locks ? navigator.locks.request(DB_NAME, task) : task()
+}
+
 self.addEventListener('install', (event) => {
 	self.skipWaiting()
-	event.waitUntil(
-		(async () => {
-			try {
-				const prevHash = await idbGet(KEY_MANIFEST)
-				const swChanged = prevHash !== MANIFEST_HASH
-				if (swChanged) {
-					await idbSet(KEY_FORCE, 1)
-					await idbSet(KEY_INDEX, 0)
-					await idbSet(KEY_MANIFEST, MANIFEST_HASH)
-					await idbSet(KEY_MANIFEST_DATA, null)
-				}
-				const manifest = await loadManifest(swChanged)
-				await installManifest(manifest)
-			} catch (error) {
-				throw error
-			}
-		})()
-	)
+	event.waitUntil(withManifestLock(async () => {
+		const changed = (await idbGet(KEY_MANIFEST)) !== MANIFEST_HASH
+		const manifest = await loadManifest(changed)
+		await installManifest(manifest)
+		if (changed) {
+			await idbSet(KEY_INDEX, 0)
+			await idbSet(KEY_MANIFEST, MANIFEST_HASH)
+		}
+	}))
 })
 
 async function installManifest(manifest) {
 	const pageCache = await openCache(PAGES_CACHE)
 	const assetCache = await openCache(ASSETS_CACHE)
-	const manifestEntries = manifest.entries
-	const manifestMap = buildManifestMap(manifestEntries)
-	const installCount = manifest.installCount ?? manifestEntries.length
-	const installUrls = manifestEntries.slice(0, installCount).map((entry) => entry.url)
+	const entries = manifest.entries.slice(0, manifest.installCount)
 	const batchSize = Math.max(1, manifest.batchSize || DEFAULT_BATCH_SIZE)
-	const { failedIndex } = await runConcurrentQueue(installUrls, {
+	const { failedIndex } = await runConcurrentQueue(entries, {
 		concurrency: batchSize,
-		handler: async (url) => {
+		handler: async ({ url, revision }) => {
 			const isHtml = url.endsWith('.html')
 			const cacheName = isHtml ? PAGES_CACHE : ASSETS_CACHE
 			const cached = await matchCache(cacheName, url)
-			const key = manifestKey(url)
-			const currentRevision = manifestMap.get(key) ?? null
-			const shouldFetch = shouldFetchWithRevision({
-				cached,
-				currentRevision
-			})
-			if (!shouldFetch) return true
+			if (!shouldRevalidateCached(cached, revision)) return true
 			const cache = isHtml ? pageCache : assetCache
-			return fetchAndCache(cache, url, currentRevision)
+			return fetchAndCache(cache, url, revision)
 		}
 	})
 	if (failedIndex !== null) {
@@ -257,7 +243,13 @@ async function runConcurrentQueue(list, { concurrency, handler, stopOnError = tr
 	const workerSet = new Array(concurrency)
 
 	const worker = async (slot, itemIndex, data) => {
-		const ok = await handler(data)
+		// A failed request must still let the queue drain before releasing the lock.
+		let ok
+		try {
+			ok = await handler(data)
+		} catch {
+			ok = false
+		}
 
 		if (!ok && stopOnError) {
 			if (failedIndex === null || itemIndex < failedIndex) failedIndex = itemIndex
@@ -286,14 +278,6 @@ async function runConcurrentQueue(list, { concurrency, handler, stopOnError = tr
 	await Promise.allSettled(workerSet)
 
 	return { ok: failedIndex === null, failedIndex }
-}
-
-function shouldFetchWithRevision({ cached, currentRevision }) {
-	if (!cached) return true
-	if (currentRevision == null) return false
-	const cachedRevision = cached.headers?.get?.(REVISION_HEADER)
-	if (cachedRevision == null) return true
-	return cachedRevision !== String(currentRevision)
 }
 
 function shouldRevalidateCached(cached, currentRevision) {
@@ -592,8 +576,6 @@ self.addEventListener('fetch', (event) => {
 const DB_NAME = withBase(':methanol-pwa-warm-db')
 const DB_STORE = 'kv'
 const KEY_INDEX = 'warmIndex'
-const KEY_LEASE = 'warmLease'
-const KEY_FORCE = 'warmForce'
 const KEY_MANIFEST = 'warmManifestHash'
 const KEY_MANIFEST_DATA = 'warmManifestData'
 
@@ -629,162 +611,51 @@ async function idbSet(key, value) {
 	try {
 		await new Promise((resolve, reject) => {
 			const tx = db.transaction(DB_STORE, 'readwrite')
-			const store = tx.objectStore(DB_STORE)
-			const req = store.put(value, key)
-			req.onsuccess = () => resolve()
-			req.onerror = () => reject(req.error)
+			tx.oncomplete = () => resolve()
+			tx.onabort = () => reject(tx.error)
+			tx.objectStore(DB_STORE).put(value, key)
 		})
 	} finally {
 		db.close()
 	}
 }
 
-function nowMs() {
-	return Date.now()
+// Coalesce activation and messages, including on browsers without Web Locks.
+let warming = null
+
+function warmManifestResumable() {
+	warming ??= withManifestLock(warmManifest).finally(() => {
+		warming = null
+	})
+	return warming
 }
 
-function randomId() {
-	return `${nowMs().toString(36)}-${Math.random().toString(36).slice(2)}`
-}
+async function warmManifest() {
+	// An older worker may still receive a message after its successor installs.
+	if (await idbGet(KEY_MANIFEST) !== MANIFEST_HASH) return
+	const index = (await idbGet(KEY_INDEX)) ?? 0
+	if (index < 0) return
 
-function buildManifestMap(entries) {
-	const map = new Map()
-	for (const entry of entries || []) {
-		if (!entry?.url) continue
-		map.set(manifestKey(entry.url), entry.revision ?? null)
-	}
-	return map
-}
+	const manifest = await loadManifest().catch(() => null)
+	if (!manifest) return
+	const entries = manifest.entries.slice(manifest.installCount + index)
+	const { failedIndex } = await runConcurrentQueue(entries, {
+		concurrency: Math.max(1, manifest.batchSize || DEFAULT_BATCH_SIZE),
+		handler: async ({ url, revision }) => {
+			const cacheName = url.endsWith('.html') ? PAGES_CACHE : ASSETS_CACHE
+			const cached = await matchCache(cacheName, url)
+			if (!shouldRevalidateCached(cached, revision)) return true
 
-
-async function tryAcquireLease(leaseMs) {
-	const leaseId = randomId()
-	const deadline = nowMs() + leaseMs
-
-	const cur = await idbGet(KEY_LEASE)
-	if (cur && cur.expiresAt && cur.expiresAt > nowMs()) return null
-
-	await idbSet(KEY_LEASE, { id: leaseId, expiresAt: deadline })
-
-	const verify = await idbGet(KEY_LEASE)
-	if (!verify || verify.id !== leaseId) return null
-
-	return { id: leaseId }
-}
-
-async function renewLease(lease, leaseMs) {
-	const cur = await idbGet(KEY_LEASE)
-	if (!cur || cur.id !== lease.id) return false
-	await idbSet(KEY_LEASE, { id: lease.id, expiresAt: nowMs() + leaseMs })
-	return true
-}
-
-async function releaseLease(lease) {
-	const cur = await idbGet(KEY_LEASE)
-	if (cur && cur.id === lease.id) {
-		await idbSet(KEY_LEASE, { id: '', expiresAt: 0 })
-	}
-}
-
-async function warmManifestResumable({ force = false } = {}) {
-	let manifest = null
-	try {
-		manifest = await loadManifest()
-	} catch {
-		return
-	}
-
-	const forceFlag = await idbGet(KEY_FORCE)
-	if (forceFlag) force = true
-
-	let index = (await idbGet(KEY_INDEX)) ?? 0
-	if (index < 0) {
-		if (!force) return
-		index = 0
-	}
-
-	const leaseMs = 30_000
-	const lease = await tryAcquireLease(leaseMs)
-	if (!lease) return
-
-	let completed = false
-	try {
-		const manifestEntries = manifest.entries
-		const manifestMap = buildManifestMap(manifestEntries)
-		const urls = manifestEntries.slice(manifest.installCount).map((entry) => entry.url)
-		if (!urls.length) return
-		if (index >= urls.length) {
-			completed = true
-			return
+			const res = await fetch(url)
+			if (res.status !== 200) return false
+			return putCache(cacheName, url, res, revision)
 		}
+	})
 
-		const startIndex = index
-		const { failedIndex } = await runConcurrentQueue(urls.slice(startIndex), {
-			concurrency: Math.max(1, manifest.batchSize || DEFAULT_BATCH_SIZE),
-			handler: async (abs) => {
-				const leaseOk = await renewLease(lease, leaseMs)
-				if (!leaseOk) return false
-
-				const isHtml = abs.endsWith('.html')
-				const key = manifestKey(abs)
-				const currentRevision = manifestMap.get(key) ?? null
-
-				if (isHtml) {
-					const cached = await matchCache(PAGES_CACHE, abs)
-					const shouldFetch = shouldFetchWithRevision({
-						cached,
-						currentRevision
-					})
-					if (!shouldFetch) return true
-
-					let res
-					try {
-						res = await fetch(abs)
-					} catch {
-						return false
-					}
-					if (!res || res.status !== 200) return false
-					const ok = await putCache(PAGES_CACHE, abs, res, currentRevision)
-					if (!ok) return false
-				} else {
-					const cached = await matchCache(ASSETS_CACHE, abs)
-					const shouldFetch = shouldFetchWithRevision({
-						cached,
-						currentRevision
-					})
-					if (!shouldFetch) return true
-
-					let res
-					try {
-						res = await fetch(abs)
-					} catch {
-						return false
-					}
-					if (!res || res.status !== 200) return false
-					const ok = await putCache(ASSETS_CACHE, abs, res, currentRevision)
-					if (!ok) return false
-				}
-
-				return true
-			}
-		})
-
-		if (failedIndex !== null) {
-			await idbSet(KEY_INDEX, startIndex + failedIndex)
-			return
-		}
-
-		await idbSet(KEY_INDEX, -1) // done
-		completed = true
-	} finally {
-		if (completed) {
-			await idbSet(KEY_FORCE, 0)
-		}
-		await releaseLease(lease)
-	}
+	await idbSet(KEY_INDEX, failedIndex === null ? -1 : index + failedIndex)
 }
 
 self.addEventListener('message', (event) => {
 	if (event.data?.type !== 'METHANOL_WARM_MANIFEST') return
-	warmManifestResumable()
+	event.waitUntil(warmManifestResumable())
 })
