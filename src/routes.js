@@ -21,6 +21,7 @@
 import { posix, relative } from 'node:path'
 import { normalizePath } from './path-utils.js'
 import { containsPath } from './files.js'
+import { articleFile, htmlFileForRoute } from './base.js'
 
 export const requestPath = (url, prefix) => {
 	try {
@@ -49,8 +50,35 @@ export const routePathFromFile = (path, pagesDir) => {
 	return routeFromRelativePath(rel)
 }
 
-export const htmlFileForRoute = (route) =>
-	route.slice(1) + (route.endsWith('/') ? 'index.html' : '.html')
+export { htmlFileForRoute }
+
+// Ordinary articles have predictable URLs. Only ambiguous paths need to
+// travel with the client and service worker.
+export function appRouteRules({ pagesAll, htmlByRoute, site }, publicFiles) {
+	const base = new URL(site.base || '/', 'http://methanol')
+	const paths = pagesAll.map(page => new URL(page.routeHref, base).pathname)
+	const files = new Set(paths.map(path => '/' + htmlFileForRoute(path)))
+	const standalone = new Set(Array.from(htmlByRoute.keys(), path => new URL(htmlFileForRoute(path), base).pathname))
+	for (const file of publicFiles) {
+		if (file.endsWith('.html') || !posix.extname(file)) standalone.add(new URL(file, base).pathname)
+	}
+	for (const file of standalone) {
+		if (!file.endsWith('/index.html')) continue
+		const alias = file.slice(0, -'/index.html'.length)
+		if (!files.has(alias + '.html')) standalone.add(alias)
+	}
+	const directories = []
+	const dotted = []
+	for (const path of paths) {
+		if (path.endsWith('/')) {
+			const alias = path.slice(0, -1)
+			if (alias && !standalone.has(alias + '.html') && articleFile(alias, file => files.has(file)) === path + 'index.html') {
+				directories.push(alias)
+			}
+		} else if (posix.basename(path).includes('.')) dotted.push(path)
+	}
+	return { directories, dotted, standalone: [...standalone].sort() }
+}
 
 // A clean URL can refer to a page or directory. An explicit filename or
 // trailing slash requests only that exact output.

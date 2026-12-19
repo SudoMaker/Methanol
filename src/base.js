@@ -18,6 +18,20 @@
  * under the License.
  */
 
+export const htmlFileForRoute = (route) =>
+	route.slice(1) + (route.endsWith('/') ? 'index.html' : '.html')
+
+// A canonical URL determines its article filename directly. With a file
+// inventory we can also resolve slashless aliases at build time.
+export function articleFile(pathname, hasFile) {
+	const file = pathname.endsWith('.html') ? pathname : '/' + htmlFileForRoute(pathname)
+	if (!hasFile || hasFile(file)) return file
+	if (!pathname.endsWith('/') && !pathname.endsWith('.html')) {
+		const index = pathname + '/index.html'
+		if (hasFile(index)) return index
+	}
+}
+
 export const normalizeBasePrefix = (value) => {
 	if (!value || value === '/' || value === './') return ''
 	if (typeof value !== 'string') return ''

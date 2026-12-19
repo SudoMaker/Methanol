@@ -156,11 +156,14 @@ const parseSrcset = (value = '') =>
 			return { url, descriptor: rest.join(' ') }
 		})
 
-const buildRewritePlan = (html, routePath) => {
+const buildRewritePlan = (html, routePath, appRegion) => {
 	const basePrefix = resolveBasePrefix()
 	const scripts = new Set()
 	const styles = new Set()
 	const assets = new Set()
+	let pageScript
+	let fragment
+	let depth = 0
 	const plan = {
 		headEndOffset: null,
 		scripts: [],
@@ -184,6 +187,11 @@ const buildRewritePlan = (html, routePath) => {
 				const tag = name?.toLowerCase?.() || name
 				const start = parser.startIndex
 				const end = parser.endIndex + 1
+				depth++
+				if (appRegion && tag === 'base') throw new Error('App layouts use one site base. Use withBase() for links.')
+				if (tag === 'meta' && attrs.name === 'methanol-navigation') plan.navigation = attrs.content
+				if (tag === 'meta' && attrs.name === 'methanol-page') pageScript = attrs.content
+				if (attrs['data-methanol-fragment'] && !fragment) fragment = { depth, start: end }
 
 				if (tag === 'script') {
 					const type = (attrs?.type || '').toLowerCase()
@@ -191,6 +199,10 @@ const buildRewritePlan = (html, routePath) => {
 					const resolved = type === 'module' && src
 						? resolveManifestKey(src, basePrefix, routePath)
 						: null
+					if (appRegion && !('data-rfrm' in attrs) &&
+						(appRegion !== 'head' || !resolved?.resolvedPath || isStaticPath(resolved.resolvedPath))) {
+						throw new Error('App themes require bundled modules in the head. Use a page script for route-specific code.')
+					}
 					const entry = {
 						tag,
 						attrs: { ...(attrs || {}) },
@@ -265,6 +277,12 @@ const buildRewritePlan = (html, routePath) => {
 				}
 			},
 			onclosetag(name, implied) {
+				if (fragment && fragment.depth === depth) {
+					plan.fragments ??= []
+					plan.fragments.push({ start: fragment.start, end: parser.startIndex, text: '' })
+					fragment = null
+				}
+				depth--
 				if (name === 'head' && !implied) plan.headEndOffset = parser.startIndex
 				const tag = name?.toLowerCase?.() || name
 				if (tag !== 'script') return
@@ -289,6 +307,7 @@ const buildRewritePlan = (html, routePath) => {
 		// entire source HTML while the bundler runs.
 		plan: structuredClone(plan),
 		scan: {
+			pageScript,
 			scripts: Array.from(scripts),
 			styles: Array.from(styles),
 			assets: Array.from(assets)
@@ -296,9 +315,9 @@ const buildRewritePlan = (html, routePath) => {
 	}
 }
 
-export const scanRenderedHtml = async (html, routePath, { rewriteInline = true } = {}) => {
+export const scanRenderedHtml = async (html, routePath, { rewriteInline = true, appRegion } = {}) => {
 	if (rewriteInline) html = await rewriteInlineScripts(html)
-	return { html, ...buildRewritePlan(html, routePath) }
+	return { html, ...buildRewritePlan(html, routePath, appRegion) }
 }
 
 const resolveManifestEntry = (manifest, key) => {
@@ -339,9 +358,9 @@ export const createRewriteResources = (manifest, { entryModules, commonScripts, 
 	}
 }
 
-export const rewriteHtmlContent = (html, plan, routePath, resources) => {
+export const rewriteHtmlContent = (html, plan, routePath, resources, compact = false) => {
 	const { manifest, basePrefix, scriptMap, styleMap, commonScripts, commonEntry } = resources
-	const holes = []
+	const holes = compact && plan.fragments ? [...plan.fragments] : []
 	const cssFiles = new Set()
 	const linkedHrefs = new Set()
 	const linkedScripts = new Set()

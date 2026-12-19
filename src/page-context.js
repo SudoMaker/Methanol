@@ -20,6 +20,8 @@
 
 import { resolve, join, posix } from 'node:path'
 import { state } from './state.js'
+import { hashMd5 } from './files.js'
+import { HTMLRenderer } from './renderer.js'
 import { createSite, withBase } from './config.js'
 
 const collectLanguagesFromPages = (pages = []) => {
@@ -343,7 +345,20 @@ export const createPagesContextFromPages = ({
 	}
 	const notFound = pagesByRoute.get('/404') || null
 	const excludedDirPaths = new Set(Array.from(dirExcludes).map((dir) => `/${dir}`))
+	// A worker renders each shared tree once, even for thousands of pages.
+	const fragments = new Map()
+	const shared = new Map()
 	const pagesContext = {
+		fragments,
+		async sharedMarkup(key, render) {
+			if (shared.has(key)) return shared.get(key)
+			const html = HTMLRenderer.serialize(await render())
+			const name = `assets/navigation/${hashMd5(html)}.txt`
+			fragments.set(name, html)
+			const href = withBase('/' + name)
+			shared.set(key, href)
+			return href
+		},
 		pages: listForNavigation,
 		pagesAll,
 		pagesByRoute,
