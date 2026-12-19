@@ -1,0 +1,44 @@
+body:has(.search-dialog[open]) { overflow: hidden; }
+.search-dialog {
+	position: fixed;
+	margin: min(14dvh, 8rem) auto auto;
+	padding: 0;
+	width: min(38rem, 94vw);
+	border: 1px solid var(--border);
+	border-radius: .7rem;
+	color: var(--text);
+	background: var(--bg);
+	box-shadow: 0 24px 80px #0003;
+	font: .95rem/1.55 system-ui, sans-serif;
+}
+.search-dialog::backdrop { background: #11121670; }
+.search-field { display: flex; align-items: center; padding: .75rem 1rem; gap: .75rem; }
+.search-dialog button {
+	background: var(--surface);
+	color: var(--text);
+	border: none;
+	font: inherit;
+	font-size: .85rem;
+	cursor: pointer;
+	padding: .35rem .6rem;
+	border-radius: .35rem;
+}
+.search-field input {
+	font: inherit;
+	font-size: 1rem;
+	min-width: 0;
+	flex: 1;
+	background: transparent;
+	border: 0;
+	outline: none;
+	color: var(--text);
+	caret-color: var(--accent);
+}
+.search-field input::placeholder { color: var(--muted); }
+.search-field:focus-within { box-shadow: inset 0 -2px var(--accent); }
+.search-results { max-height: 60dvh; overflow: auto; overscroll-behavior: contain; }
+.search-results a, .search-results [role=status]:not(:empty) { display: block; padding: .85rem 1rem; }
+.search-results a:focus, .search-results a:hover { background: var(--surface); outline-offset: -2px; }
+.search-results a span { display: block; color: var(--muted); font-size: .875rem; }
+.search-results mark { background: var(--accent-soft); color: var(--accent); }
+.search-results button { margin: .75rem auto; display: block; }
