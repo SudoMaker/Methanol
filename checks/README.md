@@ -18,12 +18,23 @@ done
 | [Development cache](dev-cache.tla.ts) | One page, one worker snapshot and one edit, either in place or replacing the context. Cached HTML must match the current source. |
 | [Cache ownership](lease.tla.ts) | Two contenders for the same exclusive Web Lock. At most one can warm the cache, including while another request waits. |
 | [Search](search.tla.ts) | Two queries and up to two batches each. Clearing, closing, failures and out-of-order completions cannot expose stale results. |
+| [Navigation](navigation.tla.ts) | Two visits with independently delayed responses, view transitions and setup completion. Only the current visit may commit and keep its resources. |
 
 The blog and path checks import production functions. The other checks model transitions in [the build](../src/build-system.js), [dev server](../src/dev-server.js), [service worker](../src/client/sw.js) and [search component](../themes/shared/search.jsx). Review those transitions when the implementations change. Directly checking arbitrary application files has limited coverage. TLA-ts cannot load all Node and JSX imports or provide browser globals, and may skip async functions and untyped inputs.
 
 ## Generator regression checks
 
-Run `node --test checks/generator.test.js` from the repository root. The tests use the actual parsers, compiler, navigation context and HTML rewrite code.
+Run `node --test checks/*.test.js` from the repository root. The tests use the actual parsers, compiler, navigation context, HTML rewrite code, article decoder and response cache.
+
+On a production preview, monitor document and fetch requests with the service worker disabled. Hover over a link for more than 85 ms and activate it while its response is delayed. Expect one shared `.html.bin` request and a browser loading state that ends before the response arrives. Quickly crossing the link or setting `data-prefetch="false"` should produce no speculative request. Return to the first page and go Forward. Both pages should come from memory. Follow a link to a heading in a different article and check the target and history.
+
+For both `--navigation hybrid` and `--navigation app`, serve a production build. Follow a link between two articles, then go Back and Forward. Verify the sidebar node stays connected, the highlighted link follows the URL and the scroll position returns. Delay a response and follow a second link. Only the second page should appear. Visit a page with a script twice and verify one setup per visit and one cleanup per departure. With a controlling service worker, revisit a cached page offline and reload it. Disable JavaScript and confirm hybrid still shows the complete sidebar.
+
+For an app build, count the published HTML files. Expect one `index.html` plus any standalone HTML assets. Open a deep URL with a query and heading directly. Verify it serves the same initial shell as the homepage, followed by the correct article and heading. Search in each language and open a result. After service worker installation, reload that first deep link offline and try an unread page. The first should be readable and the second should show the offline page.
+
+On a fresh app visit with a throttled connection, verify the first article request goes directly to the payload for the URL. There should be no `routes.json` or `assets/revisions/` request. For a shared sidebar the layout and menu should overlap in the network trace. A page with no outlets should need neither request.
+
+For an app PWA update, cache two articles in the same revision file and a third in a different file. Publish a body edit to one of the first two and update the worker. Revisit all three in the same tab. Check the server log for one revision file, one changed article and no requests for unchanged articles. Repeat with the browser offline immediately after the update. The old content should be readable. Reconnect and revisit the article to see the edit without reloading the tab.
 
 For an end-to-end check, build the same site with `node bin/methanol.js build -j 1` and `node bin/methanol.js build -j 3`. Compare HTML from both builds, including nested indexes and any standalone HTML pages. With `node bin/methanol.js dev`, change a heading on a page without a frontmatter title. Check the sidebar and previous and next links after reload. A throwing `preBundle` hook should exit with a nonzero status without waiting for a worker.
 
