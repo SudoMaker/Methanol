@@ -1,0 +1,35 @@
+# Checking Methanol with TLA-ts
+
+Run the bounded safety checks from the repository root with the [TLA-ts CLI](https://www.tla-ts.com/llms.txt). These models were checked with version 0.0.22.
+
+```sh
+for model in checks/*.tla.ts; do
+	tla "$model" -noTE -deadlock || exit 1
+done
+```
+
+`-deadlock` disables deadlock detection because the workflows can finish. The checks cover safety within the listed bounds. They make no claims about eventual progress.
+
+| Check | Bounds and property |
+| --- | --- |
+| [Blog](blog.tla.ts) | One post, two site bases and all combinations of hidden page, hidden ancestor and navigation membership. Only an eligible post can appear alongside the three special routes in the input. |
+| [Paths](paths.tla.ts) | Six base values and four directories. Normalization is stable and collection names come from the first path segment. |
+| [Build](build.tla.ts) | Two workers, four stages and success or failure at each reply. Rewriting requires a complete, successful render and bundle. |
+| [Development cache](dev-cache.tla.ts) | One page, one worker snapshot and one edit, either in place or replacing the context. Cached HTML must match the current source. |
+| [Cache ownership](lease.tla.ts) | Two contenders for the same exclusive Web Lock. At most one can warm the cache, including while another request waits. |
+| [Search](search.tla.ts) | Two queries and up to two batches each. Clearing, closing, failures and out-of-order completions cannot expose stale results. |
+
+The blog and path checks import production functions. The other checks model transitions in [the build](../src/build-system.js), [dev server](../src/dev-server.js), [service worker](../src/client/sw.js) and [search component](../themes/shared/search.jsx). Review those transitions when the implementations change. Directly checking arbitrary application files has limited coverage. TLA-ts cannot load all Node and JSX imports or provide browser globals, and may skip async functions and untyped inputs.
+
+## Generator regression checks
+
+Run `node --test checks/generator.test.js` from the repository root. The tests use the actual parsers, compiler, navigation context and HTML rewrite code.
+
+For an end-to-end check, build the same site with `node bin/methanol.js build -j 1` and `node bin/methanol.js build -j 3`. Compare HTML from both builds, including nested indexes and any standalone HTML pages. With `node bin/methanol.js dev`, change a heading on a page without a frontmatter title. Check the sidebar and previous and next links after reload. A throwing `preBundle` hook should exit with a nonzero status without waiting for a worker.
+
+## Regression cases
+
+- **Startup edit.** The worker took a snapshot, an in-place edit completed, then the old compile and render published that snapshot under a fresh cache version. The dev server now checks the version before applying compiled metadata and again before caching rendered HTML. To exercise the race, pause worker MDX compilation with an asynchronous remark plugin, edit the file, wait for the dev reload, then release the worker. The title, navigation and body must show the edit after startup completes.
+- **Concurrent warming.** Two jobs could read an empty lease, then each write and verify its own ID before the other finished. The service worker now holds the same site-scoped Web Lock from checkpoint lookup through the final committed write. A worker also shares its pending promise across activation and messages. Without Web Locks, that sharing only covers a single worker instance.
+
+For a browser regression check, serve a PWA build over localhost. Fail one request after the initial install batch and verify that IndexedDB records its index. Hold the retry open and send several `METHANOL_WARM_MANIFEST` messages. Check that only one retry is in flight, release it and confirm that `warmIndex` reaches `-1`. Another message should cause no further downloads. Open a cached page offline.

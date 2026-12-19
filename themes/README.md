@@ -4,23 +4,30 @@ Methanol ships with built-in themes under `themes/`.
 
 ## Built-in themes
 
-- `default`: Documentation-style theme (sidebar + ToC).
-- `blog`: Blog theme (post list, tags/categories UI).
+| Theme | Layout |
+| --- | --- |
+| [`default`](default/README.md) | Developer docs with a collapsible sidebar, section navigation and copyable code examples |
+| [`blog`](blog/README.md) | A single column of posts in reverse chronological order |
+| `folio` | A serif masthead, a lead story and a two-column archive |
+| `ledger` | A compact index with persistent navigation and a date column |
+| `nocturne` | A dark journal with an illustrated night sky and a single reading column |
+
+The four blog themes share [post metadata, categories and collections](blog/README.md). Switching layouts keeps existing URLs.
 
 ## Using a theme
 
 CLI:
 
 ```bash
-methanol build --theme blog
-methanol dev --theme default
+methanol dev --theme folio
+methanol build --theme folio
 ```
 
 Config (`methanol.config.*`):
 
 ```js
 export default () => ({
-	theme: 'blog'
+	theme: 'folio'
 })
 ```
 
