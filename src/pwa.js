@@ -19,12 +19,14 @@
  */
 
 import { hashMd5, mapConcurrent } from './files.js'
+import { createHash } from 'node:crypto'
 import { existsSync } from 'fs'
-import { readFile, writeFile } from 'fs/promises'
+import { mkdir, readFile, writeFile } from 'fs/promises'
 import { resolve } from 'path'
 import fg from 'fast-glob'
 import picomatch from 'picomatch'
 import { normalizePath } from './path-utils.js'
+import { htmlFileForRoute } from './base.js'
 import { state } from './state.js'
 import { resolveBasePrefix } from './config.js'
 
@@ -37,6 +39,8 @@ const DEFAULT_PRECACHE = {
 }
 
 const DEFAULT_INSTALL_PRIORITY_MAX = 2
+const ARTICLE_GROUP_COUNT = 32
+const ENTRY_PAGES = ['index.html', '404.html', 'offline.html']
 const TEXT_EXTS = new Set([
 	'.css',
 	'.js',
@@ -189,41 +193,88 @@ export const buildPrecacheManifest = async ({ distDir, options }) => {
 	const precache = resolvePrecacheOptions(options.precache)
 	const basePrefix = resolveBasePrefix()
 	const buckets = resolvePriorityBuckets(precache.priority)
-	const files = (await fg(precache.include, {
+	const inPlace = state.NAVIGATION !== 'static'
+	const entryFiles = new Set(ENTRY_PAGES)
+	if (state.NAVIGATION === 'app') {
+		for (const page of ENTRY_PAGES) entryFiles.add(page + '.bin')
+	}
+	const include = inPlace ? [...precache.include, 'assets/navigation/*.{txt,json}', '**/*.html.bin'] : precache.include
+	const files = (await fg(include, {
 		cwd: distDir,
 		onlyFiles: true,
 		dot: false,
 		ignore: precache.exclude
 	})).filter((file) => {
 		const normalized = normalizePath(file)
-		return normalized !== 'precache-manifest.json' && normalized !== 'sw.js'
+		return normalized !== 'precache-manifest.json' && normalized !== 'sw.js' &&
+			!(state.NAVIGATION === 'app' && normalized.startsWith('assets/revisions/'))
 	})
 	const entries = (await mapConcurrent(files.sort(), 32, async (file) => {
 		const normalized = normalizePath(file)
 		const fsPath = resolve(distDir, file)
 		if (!existsSync(fsPath)) return null
 		const content = await readFile(fsPath)
-		const revision = hashMd5(content)
 		const url = joinBase(basePrefix, `/${normalized}`)
 		const priority = resolvePriority(normalized, buckets)
-		return { url, revision, priority }
+		const lazy = inPlace && !entryFiles.has(normalized) &&
+			(normalized.endsWith('.html') || normalized.endsWith('.html.bin'))
+		// The worker can compare a cached response with this digest using Web Crypto.
+		const revision = state.NAVIGATION === 'app' && lazy && normalized.endsWith('.html.bin')
+			? createHash('sha256').update(content).digest('base64')
+			: hashMd5(content)
+		return { url, revision, priority, lazy }
 	})).filter(Boolean)
+	const revisions = new Map()
+	const manifest = createPrecacheManifest(entries, precache, state.NAVIGATION, state.PAGES_CONTEXT?.pagesAll, revisions)
+	if (revisions.size) {
+		const dir = resolve(distDir, 'assets/revisions')
+		await mkdir(dir, { recursive: true })
+		await Promise.all(Array.from(revisions, ([hash, json]) => writeFile(resolve(dir, hash + '.json'), json)))
+	}
+	const manifestPath = resolve(distDir, 'precache-manifest.json')
+	await writeFile(manifestPath, JSON.stringify(manifest, null, 2))
+	return { manifestPath, manifestHash: manifest.hash }
+}
+
+export const createPrecacheManifest = (entries, precache, navigation, pages, revisions) => {
 	// mapConcurrent preserves the sorted filenames within each priority.
-	entries.sort((a, b) => a.priority - b.priority)
+	entries.sort((a, b) => a.lazy - b.lazy || a.priority - b.priority)
 	if (precache.limit && entries.length > precache.limit) {
 		entries.length = precache.limit
 	}
-	const installCount = entries.filter((entry) => entry.priority <= DEFAULT_INSTALL_PRIORITY_MAX).length
+	let compact = false
+	if (navigation === 'app' && pages) {
+		// Keep the explicit list when a limit or exclusion selects only part of the site.
+		const selected = new Set(entries.map(entry => entry.url))
+		compact = pages.every(page => selected.has('/' + htmlFileForRoute(page.routeHref) + '.bin'))
+	}
+	// Partition by URL, independent of page order and count. Adding or deleting
+	// a page changes only its group. Only the group hashes travel at install.
+	const groups = []
+	const files = []
+	for (const { url, revision, lazy } of entries) {
+		if (compact && lazy && url.endsWith('.html.bin')) {
+			const path = new URL(url, 'http://methanol').pathname
+			const group = createHash('sha256').update(path).digest()[0] % ARTICLE_GROUP_COUNT
+			groups[group] ??= {}
+			groups[group][path] = revision
+		} else files.push({ url, revision })
+	}
+	const articleRevision = groups.length ? Array.from({ length: ARTICLE_GROUP_COUNT }, (_, i) => {
+		if (!groups[i]) return null
+		const json = JSON.stringify(groups[i])
+		const hash = hashMd5(json)
+		revisions?.set(hash, json)
+		return hash
+	}) : undefined
 	const manifestBody = {
-		entries: entries.map(({ url, revision }) => ({ url, revision })),
-		installCount,
+		entries: files,
+		installCount: entries.filter(entry => !entry.lazy && entry.priority <= DEFAULT_INSTALL_PRIORITY_MAX).length,
+		...(navigation !== 'static' && { warmCount: entries.filter(entry => !entry.lazy).length }),
+		...(articleRevision && { articleRevision }),
 		batchSize: precache.batchSize
 	}
-	const manifestHash = hashMd5(JSON.stringify(manifestBody))
-	const manifest = { ...manifestBody, hash: manifestHash }
-	const manifestPath = resolve(distDir, 'precache-manifest.json')
-	await writeFile(manifestPath, JSON.stringify(manifest, null, 2))
-	return { manifestPath, manifestHash }
+	return { ...manifestBody, hash: hashMd5(JSON.stringify(manifestBody)) }
 }
 
 export const patchServiceWorker = async ({ distDir, manifestHash }) => {

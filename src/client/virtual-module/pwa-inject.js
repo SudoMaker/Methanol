@@ -33,7 +33,7 @@ const resolveBasePrefix = () => {
 	return base
 }
 
-if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+function register() {
 	const base = resolveBasePrefix()
 	const scope = base ? `${base}/` : '/'
 	const swUrl = `${scope}sw.js`
@@ -44,4 +44,10 @@ if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
 			reg.active?.postMessage({ type: 'METHANOL_WARM_MANIFEST' })
 		})
 		.catch(() => {})
+}
+
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+	// Don't compete with the first article for bandwidth during installation.
+	if (__METHANOL_APP__) document.addEventListener('methanol:prepare', register, { once: true })
+	else register()
 }

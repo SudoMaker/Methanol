@@ -20,6 +20,8 @@
 
 import { cached, cachedStr } from '../utils.js'
 import { normalizeBasePrefix } from '../base.js'
+import { appArticleFile } from './app-route.js'
+import { decodeArticle, expandArticle } from './article.js'
 
 const MANIFEST_HASH = '__METHANOL_MANIFEST_HASH__'
 const DEFAULT_BATCH_SIZE = 5
@@ -35,8 +37,9 @@ const withBase = cachedStr((path) => {
 
 const MANIFEST_URL = withBase('/precache-manifest.json')
 
-const NOT_FOUND_URL = new URL(withBase('/404.html'), self.location.origin).href
-const OFFLINE_FALLBACK_URL = new URL(withBase('/offline.html'), self.location.origin).href
+const SHELL_URL = new URL(withBase('/index.html'), self.location.origin).href
+const NOT_FOUND_URL = __METHANOL_APP__ ? SHELL_URL : new URL(withBase('/404.html'), self.location.origin).href
+const OFFLINE_FALLBACK_URL = __METHANOL_APP__ ? SHELL_URL : new URL(withBase('/offline.html'), self.location.origin).href
 
 const PAGES_CACHE = withBase(':methanol-pages-swr')
 const ASSETS_CACHE = withBase(':methanol-assets-swr')
@@ -45,12 +48,6 @@ const ASSETS_CACHE = withBase(':methanol-assets-swr')
 let manifestCache = null
 let manifestPromise = null
 let manifestIndexCache = null
-let manifestIndexPromise = null
-
-const resolveManifestUrl = () => {
-	if (!MANIFEST_HASH || MANIFEST_HASH === '__METHANOL_MANIFEST_HASH__') return MANIFEST_URL
-	return `${MANIFEST_URL}?v=${MANIFEST_HASH}`
-}
 
 async function loadManifest(force = false) {
 	if (manifestCache && !force) return manifestCache
@@ -58,22 +55,21 @@ async function loadManifest(force = false) {
 	manifestPromise = (async () => {
 		if (!force) {
 			const cached = await idbGet(KEY_MANIFEST_DATA).catch(() => null)
-			if (cached && cached.entries) {
-				if (!cached.hash || cached.hash === MANIFEST_HASH) {
-					manifestCache = cached
-					manifestIndexCache = null
-					manifestIndexPromise = null
-					return cached
-				}
+			if (cached?.entries && cached.hash === MANIFEST_HASH) {
+				manifestCache = cached
+				manifestIndexCache = null
+				return cached
 			}
 		}
 		try {
-			const url = new URL(resolveManifestUrl(), self.location.origin).toString()
-			const res = await fetch(url, { cache: 'no-store' })
+			const url = new URL(MANIFEST_URL, self.location.origin)
+			url.searchParams.set('v', MANIFEST_HASH)
+			const res = await fetch(url.href, { cache: 'no-store' })
 			if (!res || !res.ok) {
 				throw new Error('manifest fetch failed')
 			}
 			const data = await res.json()
+			if (data.hash !== MANIFEST_HASH) throw new Error('Service worker and manifest versions differ')
 			const entries = Array.isArray(data?.entries) ? data.entries : []
 			const normalized = entries
 				.filter((entry) => entry && entry.url)
@@ -87,11 +83,16 @@ async function loadManifest(force = false) {
 			const batchSize = Number.isFinite(data?.batchSize) && data.batchSize > 0
 				? Math.floor(data.batchSize)
 				: DEFAULT_BATCH_SIZE
-			const result = { entries: normalized, installCount, batchSize, hash: data?.hash || '' }
+			const result = {
+				entries: normalized,
+				installCount,
+				warmCount: data.warmCount,
+				batchSize,
+				articleRevision: data.articleRevision,
+				hash: data.hash
+			}
 			manifestCache = result
 			manifestIndexCache = null
-			manifestIndexPromise = null
-			await idbSet(KEY_MANIFEST_DATA, result).catch(() => {})
 			return result
 		} catch (error) {
 			if (manifestCache) return manifestCache
@@ -103,25 +104,11 @@ async function loadManifest(force = false) {
 	return manifestPromise
 }
 
-async function getManifestEntries() {
-	const data = await loadManifest()
-	return data.entries
-}
-
 async function getManifestIndex() {
 	if (manifestIndexCache) return manifestIndexCache
-	if (manifestIndexPromise) return manifestIndexPromise
-	manifestIndexPromise = (async () => {
-		const map = new Map()
-		const entries = await getManifestEntries()
-		for (const entry of entries) {
-			map.set(manifestKey(entry.url), entry.revision ?? null)
-		}
-		manifestIndexCache = map
-		manifestIndexPromise = null
-		return map
-	})()
-	return manifestIndexPromise
+	const { entries } = await loadManifest()
+	manifestIndexCache ??= new Map(entries.map(entry => [manifestKey(entry.url), entry.revision]))
+	return manifestIndexCache
 }
 
 // An installing worker and the active worker share the same checkpoint.
@@ -135,12 +122,21 @@ self.addEventListener('install', (event) => {
 		const changed = (await idbGet(KEY_MANIFEST)) !== MANIFEST_HASH
 		const manifest = await loadManifest(changed)
 		await installManifest(manifest)
+		// Keep the active worker's offline manifest until the install succeeds.
+		await idbSet(KEY_MANIFEST_DATA, manifest)
 		if (changed) {
 			await idbSet(KEY_INDEX, 0)
 			await idbSet(KEY_MANIFEST, MANIFEST_HASH)
 		}
 	}))
 })
+
+function appArticleURL(url) {
+	if (!url.startsWith(self.registration.scope)) return
+	const { origin, pathname } = new URL(url)
+	const file = appArticleFile(pathname)
+	return file && origin + file + '.bin'
+}
 
 async function installManifest(manifest) {
 	const pageCache = await openCache(PAGES_CACHE)
@@ -160,6 +156,21 @@ async function installManifest(manifest) {
 	})
 	if (failedIndex !== null) {
 		throw new Error('install cache failed')
+	}
+	if (__METHANOL_APP__) {
+		// The first visit fetched its article before this worker controlled the
+		// tab. An unknown or unavailable deep link must not fail installation.
+		const index = await getManifestIndex()
+		const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+		const open = new Set(clients.map(client => appArticleURL(client.url)).filter(Boolean))
+		await runConcurrentQueue([...open], {
+			concurrency: batchSize,
+			stopOnError: false,
+			handler: url => {
+				const revision = index.get(url) ?? manifest.articleRevision
+				if (revision) return serveCachedFile(new Request(url), revision, ASSETS_CACHE)
+			}
+		})
 	}
 }
 
@@ -286,6 +297,36 @@ function shouldRevalidateCached(cached, currentRevision) {
 	const cachedRevision = cached.headers?.get?.(REVISION_HEADER)
 	if (cachedRevision == null) return true
 	return cachedRevision !== String(currentRevision)
+}
+
+// The URL selects the same group across deployments. Only an existing cache
+// entry from a different version needs the individual article digests.
+const revisionGroups = new Map()
+
+async function articleVersion(url, groups, cached) {
+	const path = new URL(url).pathname
+	const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(path))
+	const revision = groups[new Uint8Array(hash)[0] % groups.length]
+	if (!revision) return { missing: true }
+	if (!cached || !shouldRevalidateCached(cached, revision)) return { revision }
+
+	if (!revisionGroups.has(revision)) {
+		const href = withBase('/assets/revisions/' + revision + '.json')
+		const load = fetch(href, { cache: 'force-cache' }).then(response => {
+			if (!response.ok) throw new Error('Article revisions unavailable')
+			return response.json()
+		})
+		revisionGroups.set(revision, load)
+	}
+	try {
+		const pages = await revisionGroups.get(revision)
+		return { revision, digest: pages[path], missing: !pages[path] }
+	} catch {
+		// An offline lookup must not prevent a later online retry. The ordinary
+		// network path can still serve the page or fall back to the old bytes.
+		revisionGroups.delete(revision)
+		return { revision }
+	}
 }
 
 async function bufferResponse(response, revision = null) {
@@ -473,6 +514,20 @@ async function serveOffline() {
 }
 
 const handleNavigationRequest = async (event, request, index) => {
+	if (__METHANOL_APP__) {
+		const article = appArticleURL(request.url)
+		// A potential route is not proof that it exists. Preserve the server's
+		// status and standalone files for unfamiliar document URLs.
+		if (article) {
+			let known = index.has(article)
+			const groups = manifestCache?.articleRevision
+			if (!known && groups) {
+				const cached = await matchCache(ASSETS_CACHE, article)
+				if (cached) known = !(await articleVersion(article, groups, cached)).missing
+			}
+			if (known) return serveCachedFile(new Request(SHELL_URL), index.get(SHELL_URL), PAGES_CACHE)
+		}
+	}
 	const normalizedKey = normalizeNavigationURL(new URL(request.url)).toString()
 	const key = manifestKey(normalizedKey)
 	const manifestRevision = index.get(key) ?? null
@@ -515,20 +570,59 @@ const handleNavigationRequest = async (event, request, index) => {
 
 	if (fresh) return fresh
 
+	// A reader may have visited this article only through an in-place link.
+	// Reassemble it from the cached payload and immutable layout on offline reload.
+	if (__METHANOL_NAVIGATION__ && !__METHANOL_APP__ && index.has(key + '.bin')) {
+		const payload = await matchCache(ASSETS_CACHE, key + '.bin')
+		if (payload) {
+			try {
+				const article = JSON.parse(await decodeArticle(payload))
+				const html = await expandArticle(article, withBase('/'), async path => {
+					const layout = await matchCache(ASSETS_CACHE, path)
+					return layout.text()
+				})
+				return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
+			} catch {
+				// Storage eviction can remove the matching layout independently.
+				return serveOffline()
+			}
+		}
+	}
 	return serveOffline()
 }
 
-const handleAssetRequest = async (request, index) => {
+const serveCachedFile = async (request, manifestRevision, cacheName) => {
 	const key = manifestKey(request.url)
-	const manifestRevision = index.get(key) ?? null
-	const cached = await matchCache(ASSETS_CACHE, key)
+	const cached = await matchCache(cacheName, key)
+	if (__METHANOL_APP__ && Array.isArray(manifestRevision)) {
+		const { revision, digest, missing } = await articleVersion(key, manifestRevision, cached)
+		if (missing) return new Response(null, { status: 404 })
+		manifestRevision = revision
+		if (digest) {
+			const bytes = await cached.clone().arrayBuffer()
+			const hash = await crypto.subtle.digest('SHA-256', bytes)
+			if (btoa(String.fromCharCode(...new Uint8Array(hash))) === digest) {
+				// Promote locally so subsequent visits (even after a worker restart)
+				// don't need this group's metadata again.
+				await putCache(cacheName, key, cached, revision)
+				return cached
+			}
+		}
+	}
 	const shouldRevalidate = shouldRevalidateCached(cached, manifestRevision)
 	if (cached && !shouldRevalidate) return cached
 
 	try {
-		const res = await fetch(request)
-		if (res && res.status === 200) {
-			await putCache(ASSETS_CACHE, key, res.clone(), manifestRevision)
+		// A response may still be fresh in the HTTP cache after eviction from
+		// Cache Storage. Don't stamp an old payload with the new group version.
+		const validate = __METHANOL_APP__ && (cached || key.endsWith('.html.bin'))
+		const res = await fetch(request, validate ? { cache: 'no-cache' } : undefined)
+		if (res.status === 200) {
+			// Some static hosts rewrite missing assets to the app shell.
+			if (__METHANOL_APP__ && key.endsWith('.html.bin') && res.headers.get('Content-Type')?.toLowerCase().startsWith('text/html')) {
+				return new Response(null, { status: 404 })
+			}
+			await putCache(cacheName, key, res.clone(), manifestRevision)
 		}
 		return res
 	} catch {
@@ -555,17 +649,16 @@ self.addEventListener('fetch', (event) => {
 				if (stripSearch(request.url).toString() === manifestKeyUrl) {
 					return fetch(request)
 				}
-				if (isHtmlNavigation(request) || isPrefetch(request)) {
+				if (isHtmlNavigation(request) || isPrefetch(request) ||
+					(__METHANOL_NAVIGATION__ && url.pathname.endsWith('.html'))) {
 					const index = await getManifestIndex().catch(() => new Map())
 					return await handleNavigationRequest(event, request, index)
 				}
 				const index = await getManifestIndex().catch(() => new Map())
-				if (
-					request.destination !== 'document' &&
-					!isHtmlNavigation(request) &&
-					index.has(manifestKey(request.url))
-				) {
-					return await handleAssetRequest(request, index)
+				const key = manifestKey(request.url)
+				const article = __METHANOL_APP__ && key.startsWith(self.registration.scope) && key.endsWith('.html.bin')
+				if (request.destination !== 'document' && (index.has(key) || (article && manifestCache?.articleRevision))) {
+					return await serveCachedFile(request, index.get(key) ?? manifestCache.articleRevision, ASSETS_CACHE)
 				}
 			} catch {}
 			return fetch(request)
@@ -638,7 +731,7 @@ async function warmManifest() {
 
 	const manifest = await loadManifest().catch(() => null)
 	if (!manifest) return
-	const entries = manifest.entries.slice(manifest.installCount + index)
+	const entries = manifest.entries.slice(manifest.installCount + index, manifest.warmCount)
 	const { failedIndex } = await runConcurrentQueue(entries, {
 		concurrency: Math.max(1, manifest.batchSize || DEFAULT_BATCH_SIZE),
 		handler: async ({ url, revision }) => {
