@@ -18,67 +18,41 @@
  * under the License.
  */
 
-import { signal } from 'refui'
+import { onDispose, signal } from 'refui'
 
 export default function (props, ...children) {
+	// Read remark-rehype's parsed language from the preserved code element.
+	const label = Array.from(children[0]?.classList || []).find((name) => name.startsWith('language-'))
 	const el = signal()
-	const copied = signal(false)
+	const status = signal('Copy')
+	let reset
+	onDispose(() => clearTimeout(reset))
 
-	const copy = async function () {
-		if (el.value) {
-			try {
-				await navigator.clipboard.writeText(el.value.textContent)
-				copied.value = true
-				setTimeout(() => {
-					copied.value = false
-				}, 2000)
-			} catch (err) {
-				console.error('Failed to copy: ', err)
-			}
+	const copy = async () => {
+		try {
+			await navigator.clipboard.writeText(el.value.textContent)
+			status.value = 'Copied'
+		} catch (err) {
+			console.error('Failed to copy: ', err)
+			status.value = 'Copy failed'
 		}
+		clearTimeout(reset)
+		reset = setTimeout(() => { status.value = 'Copy' }, 2000)
 	}
-
-	const BtnImg = copied.choose(
-		() => (
-			<svg
-				attr:width="14"
-				attr:height="14"
-				attr:viewBox="0 0 24 24"
-				attr:fill="none"
-				attr:stroke="currentColor"
-				attr:stroke-width="2.5"
-				attr:stroke-linecap="round"
-				attr:stroke-linejoin="round"
-				class="text-accent"
-			>
-				<polyline attr:points="20 6 9 17 4 12"></polyline>
-			</svg>
-		),
-		() => (
-			<svg
-				attr:width="14"
-				attr:height="14"
-				attr:viewBox="0 0 24 24"
-				attr:fill="none"
-				attr:stroke="currentColor"
-				attr:stroke-width="2"
-				attr:stroke-linecap="round"
-				attr:stroke-linejoin="round"
-			>
-				<rect attr:x="9" attr:y="9" attr:width="13" attr:height="13" attr:rx="2" attr:ry="2"></rect>
-				<path attr:d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-			</svg>
-		)
-	)
 
 	return (
 		<div class="code-block-container">
-			<button class="copy-btn" on:click={copy} attr:aria-label="Copy code">
-				<BtnImg />
-			</button>
-			<pre {...props} $ref={el}>
-				{...children}
-			</pre>
+			<div class="code-toolbar">
+				<span>{label?.slice('language-'.length) || 'Text'}</span>
+				<button class="copy-btn" on:click={copy} attr:aria-label="Copy code">
+					<svg attr:viewBox="0 0 24 24">
+						<rect attr:x="9" attr:y="9" attr:width="12" attr:height="12" attr:rx="2" />
+						<path attr:d="M5 15a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2" />
+					</svg>
+					<span attr:aria-live="polite">{status}</span>
+				</button>
+			</div>
+			<pre {...props} $ref={el}>{...children}</pre>
 		</div>
 	)
 }

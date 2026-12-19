@@ -2,28 +2,54 @@
 title: Welcome
 ---
 
+<div class="welcome">
+
 # Welcome to Methanol
 
-Methanol turns your content folder into a static site with rEFui and MDX, file-based routing, and a fast dev server.
+Build a static site with Markdown, MDX, and interactive rEFui components.
 
-If you're seeing this page, that means you haven't created your `index.mdx` yet.
+</div>
 
-## Quick Start
+## Create your first page
 
-Pages are currently read from the configured `pagesDir`:
+Save this example as `index.mdx` in your pages directory to replace this welcome page.
 
-<p><code>{ctx.site.pagesDir || 'pages/'}</code></p>
+```mdx
+---
+title: Home
+---
 
-You can change this with `pagesDir` in your config or `--input` on the CLI. Create an `index.mdx` in that folder to replace this page.
+# My first page
 
-## Common Folders
-
-```
-components/   # JSX/TSX components for MDX
-public/       # static assets copied as-is
-dist/         # production output
+Hello from **Methanol**!
 ```
 
-## Further Reading
+By default, Methanol reads from `pages/`. Set `pagesDir` in your config or pass `--input` to use a different directory.
 
-Visit [Methanol Docs](https://methanol.sudomaker.com) for details.
+## Preview your changes
+
+Start the development server from your project directory. The preview updates as you edit.
+
+```bash
+npx methanol dev
+```
+
+## Build your site
+
+```bash
+npx methanol build
+npx methanol serve
+```
+
+The build writes your site to `dist/`. The preview server lets you check the result before publishing.
+
+## Project structure
+
+| Directory | Contents |
+| --- | --- |
+| `pages/` | Markdown and MDX pages |
+| `components/` | JSX and TSX components for MDX |
+| `public/` | Static files copied into the build |
+| `dist/` | The finished site |
+
+Read the [Methanol documentation](https://methanol.sudomaker.com/) for configuration options and examples.

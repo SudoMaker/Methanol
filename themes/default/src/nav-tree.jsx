@@ -70,7 +70,7 @@ const NavTree = ({ nodes, depth }) => {
 								const { children } = extract(item, 'children')
 
 								const header = href ? (
-									<a class={isActive.choose('nav-dir-link active', 'nav-dir-link')} href={href}>
+									<a aria-current={isActive.choose('page', null)} href={href}>
 										{label}
 									</a>
 								) : (
@@ -78,8 +78,8 @@ const NavTree = ({ nodes, depth }) => {
 								)
 
 								return (
-									<li class={isActive.choose('is-active', null)}>
-										<details class="sidebar-collapsible" open={depth < 1 || show.choose(true, null)}>
+									<li>
+										<details class="sidebar-collapsible" data-route={routePath} open={depth < 1 || show.choose(true, null)}>
 											<summary class="sb-dir-header">{header}</summary>
 											<If condition={() => children.value.length}>
 												{() => (
@@ -95,7 +95,7 @@ const NavTree = ({ nodes, depth }) => {
 								const label = title.or(node.isIndex ? 'Home' : name)
 								return (
 									<li>
-										<a class={isActive.choose('active', null)} href={href}>
+										<a aria-current={isActive.choose('page', null)} href={href}>
 											{label}
 										</a>
 									</li>

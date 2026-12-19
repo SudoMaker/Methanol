@@ -18,9 +18,8 @@
  * under the License.
  */
 
-import { readFileSync } from 'fs'
 import { fileURLToPath } from 'url'
-import { dirname, resolve } from 'path'
+import { dirname } from 'path'
 import PAGE_TEMPLATE from './src/page.jsx'
 import { createHeadings } from './src/heading.jsx'
 

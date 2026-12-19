@@ -19,6 +19,7 @@
  */
 
 import { signal, $ } from 'refui'
+import { applyTheme } from '../src/appearance.js'
 
 const LightIcon = () => (
 	<svg
@@ -59,48 +60,21 @@ const DarkIcon = () => (
 )
 
 export default function () {
-	const theme = signal('dark')
-
-	// Initialize theme from localStorage or system preference
-	if (typeof window !== 'undefined') {
-		const savedTheme = localStorage.getItem('methanol-theme')
-		const systemTheme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
-		theme.value = savedTheme || systemTheme
-		document.documentElement.classList.toggle('light', theme.value === 'light')
-		document.documentElement.classList.toggle('dark', theme.value === 'dark')
-	}
+	const theme = signal(document.documentElement.classList.contains('dark') ? 'dark' : 'light')
 
 	const toggle = () => {
 		theme.value = theme.value === 'light' ? 'dark' : 'light'
-		localStorage.setItem('methanol-theme', theme.value)
-		document.documentElement.classList.toggle('light', theme.value === 'light')
-		document.documentElement.classList.toggle('dark', theme.value === 'dark')
-
-		const metas = document.querySelectorAll('meta[name="theme-color"]')
-		let meta = metas[0]
-		if (!meta) {
-			meta = document.createElement('meta')
-			meta.name = 'theme-color'
-			document.head.appendChild(meta)
-		}
-		for (let i = 1; i < metas.length; i++) {
-			metas[i].remove()
-		}
-		meta.content = theme.value === 'light' ? '#ffffff' : '#09090b'
-		meta.removeAttribute('media')
+		applyTheme(theme.value)
+		try {
+			localStorage.setItem('methanol-theme', theme.value)
+		} catch {}
 	}
 
-	const CurrentIcon = $(() => {
-		if (theme.value === 'light') {
-			return LightIcon
-		} else {
-			return DarkIcon
-		}
-	})
+	const CurrentIcon = $(() => theme.value === 'light' ? LightIcon : DarkIcon)
 
 	return (
 		<div class="theme-switch-container">
-			<button class="theme-switch-btn" on:click={toggle} attr:aria-label="Toggle theme">
+			<button class="theme-switch-btn" on:click={toggle} attr:aria-label="Toggle theme" title="Toggle light and dark">
 				<CurrentIcon />
 			</button>
 		</div>

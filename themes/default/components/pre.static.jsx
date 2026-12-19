@@ -21,6 +21,7 @@
 export default function (props, ...children) {
 	return (
 		<div class="code-block-container">
+			<div class="code-toolbar" aria-hidden="true" />
 			<pre {...props}>{...children}</pre>
 		</div>
 	)

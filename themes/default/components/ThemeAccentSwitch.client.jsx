@@ -19,6 +19,7 @@
  */
 
 import { signal, $ } from 'refui'
+import { readPreference } from '../src/appearance.js'
 
 const ACCENTS = [
 	{ id: 'default', label: 'Amber', color: '#ffa000' },
@@ -29,66 +30,46 @@ const ACCENTS = [
 ]
 
 export default function () {
-	const currentAccent = signal('default')
-	const isOpen = signal(false)
+	if (!('popover' in HTMLElement.prototype)) return null
+	const saved = readPreference('methanol-accent')
+	const current = signal(ACCENTS.find(({ id }) => id === saved)?.id || 'default')
 
-	// Initialize theme from localStorage
-	if (typeof window !== 'undefined') {
-		const saved = localStorage.getItem('methanol-accent')
-		if (saved && ACCENTS.some((a) => a.id === saved)) {
-			currentAccent.value = saved
-			if (saved !== 'default') {
-				document.documentElement.classList.add(`accent-${saved}`)
-			}
-		}
-
-		// Close popup when clicking outside
-		document.addEventListener('click', (e) => {
-			if (!e.target.closest('.theme-switch-wrapper')) {
-				isOpen.value = false
-			}
-		})
+	// Some browsers support popovers but predate CSS anchor positioning.
+	const positionPopup = (event) => {
+		if (event.newState !== 'open' || CSS.supports('position-area: bottom span-left')) return
+		const popup = event.currentTarget
+		const { bottom, right } = popup.previousElementSibling.getBoundingClientRect()
+		popup.style.top = `${bottom}px`
+		popup.style.right = `${document.documentElement.clientWidth - right}px`
 	}
 
-	const setAccent = (id) => {
-		const oldId = currentAccent.value
-
-		// Remove old
-		if (oldId !== 'default') {
-			document.documentElement.classList.remove(`accent-${oldId}`)
-		}
-
-		// Add new
-		if (id !== 'default') {
-			document.documentElement.classList.add(`accent-${id}`)
-		}
-
-		currentAccent.value = id
-		localStorage.setItem('methanol-accent', id)
-		isOpen.value = false
-	}
-
-	const togglePopup = () => {
-		isOpen.value = !isOpen.value
+	const select = (id, event) => {
+		const root = document.documentElement
+		root.classList.remove(`accent-${current.value}`)
+		if (id !== 'default') root.classList.add(`accent-${id}`)
+		current.value = id
+		try {
+			localStorage.setItem('methanol-accent', id)
+		} catch {}
+		event.currentTarget.closest('[popover]').hidePopover()
 	}
 
 	return (
 		<div class="theme-switch-container">
-			<div class="theme-switch-wrapper">
-				<div class={$(() => `accent-popup ${isOpen.value ? 'open' : ''}`)}>
-					{ACCENTS.map((accent) => (
-						<button
-							class={$(() => `accent-option ${currentAccent.value === accent.id ? 'active' : ''}`)}
-							on:click={() => setAccent(accent.id)}
-						>
-							<span class="option-circle" style={`background-color: ${accent.color}`}></span>
-							{accent.label}
-						</button>
-					))}
-				</div>
-				<button class="theme-switch-btn" on:click={togglePopup} attr:aria-label="Select accent color">
-					<div class="accent-circle"></div>
-				</button>
+			<button class="theme-switch-btn" attr:popovertarget="accent-popup" attr:aria-label="Select accent color" title="Accent color">
+				<span class="accent-circle" />
+			</button>
+			<div class="accent-popup" id="accent-popup" attr:popover="auto" on:beforetoggle={positionPopup}>
+				{ACCENTS.map(({ id, label, color }) => (
+					<button
+						class="accent-option"
+						attr:aria-pressed={$(() => String(current.value === id))}
+						on:click={(event) => select(id, event)}
+					>
+						<span style:background-color={color} />
+						{label}
+					</button>
+				))}
 			</div>
 		</div>
 	)

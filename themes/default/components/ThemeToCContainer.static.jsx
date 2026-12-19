@@ -51,11 +51,8 @@ export default function (props, ...children) {
 	}
 
 	return (
-		<aside class="toc-panel">
-			<div class="toc">
-				<div class="toc-heading">On this page</div>
-				<ul>{...children}</ul>
-			</div>
-		</aside>
+		<div class="toc">
+			<ul>{...children}</ul>
+		</div>
 	)
 }

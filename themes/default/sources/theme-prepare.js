@@ -18,31 +18,13 @@
  * under the License.
  */
 
-;(function initThemeColor() {
-	const savedTheme = localStorage.getItem('methanol-theme')
-	const systemTheme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
-	const theme = savedTheme || systemTheme
-	document.documentElement.classList.toggle('light', theme === 'light')
-	document.documentElement.classList.toggle('dark', theme === 'dark')
+import { applyTheme, readPreference } from '../src/appearance.js'
 
-	const metas = document.querySelectorAll('meta[name="theme-color"]')
-	let meta = metas[0]
-	if (!meta) {
-		meta = document.createElement('meta')
-		meta.name = 'theme-color'
-		document.head.appendChild(meta)
-	}
-	for (let i = 1; i < metas.length; i++) {
-		metas[i].remove()
-	}
-	meta.content = theme === 'light' ? '#ffffff' : '#09090b'
-	meta.removeAttribute('media')
+const systemTheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+applyTheme(readPreference('methanol-theme') || systemTheme)
+const accent = readPreference('methanol-accent')
+if (accent && accent !== 'default') document.documentElement.classList.add('accent-' + accent)
 
-	const savedAccent = localStorage.getItem('methanol-accent')
-	if (savedAccent && savedAccent !== 'default') {
-		document.documentElement.classList.add('accent-' + savedAccent)
-	}
-})()
 ;(function initPrefetch() {
 	const prefetched = new Set()
 	const canPrefetch = (anchor) => {
@@ -72,3 +54,75 @@
 	}
 	document.addEventListener('pointerover', onHover, { capture: true, passive: true })
 })()
+
+// Keep a single, server-rendered navigation tree at every width.
+if ('popover' in HTMLElement.prototype) {
+	for (const [id, query] of [['site-nav', '(max-width: 50rem)'], ['page-nav', '(max-width: 68rem)']]) {
+		const panel = document.getElementById(id)
+		if (!panel) continue
+		const media = matchMedia(query)
+		const sync = () => {
+			panel.toggleAttribute('popover', media.matches)
+		}
+		sync()
+		media.addEventListener('change', sync)
+		panel.addEventListener('click', (event) => {
+			if (panel.matches(':popover-open') && event.target.closest('a')) panel.hidePopover()
+		})
+	}
+}
+
+const navigation = document.querySelector('.nav-scroll')
+if (navigation) {
+	const key = 'methanol-nav:' + navigation.dataset.root
+	const groups = navigation.querySelectorAll('details[data-route]')
+	const active = navigation.querySelector('[aria-current="page"]')
+	let saved
+	try {
+		saved = JSON.parse(sessionStorage.getItem(key))
+	} catch {}
+
+	// Keep a collapsed directory closed when visiting its own index. Only
+	// its parents need to open for the selected row to be visible.
+	const activeList = active?.closest('ul')
+	let reveal = active && active.pathname !== saved?.page
+	for (const group of groups) {
+		const open = saved?.groups?.[group.dataset.route]
+		if (open !== undefined) group.open = open || (reveal && group.contains(activeList))
+	}
+
+	let top = saved?.top ?? 0
+	const restore = () => {
+		const height = navigation.clientHeight
+		if (!height) return
+		if (reveal) {
+			const row = active.closest('summary') || active
+			const start = row.offsetTop
+			const end = start + row.offsetHeight
+			// Center direct arrivals. When paging, move only as far as needed.
+			if (start < top) top = start
+			else if (end > top + height) top = saved ? end - height : start - height / 2
+			reveal = false
+		}
+		navigation.scrollTop = top
+	}
+	// Restore before the browser captures the incoming view transition.
+	// Hidden mobile menus get their first scroll box when opened.
+	restore()
+	// Animate user toggles only after the saved groups have been laid out.
+	navigation.classList.add('is-ready')
+	new ResizeObserver(restore).observe(navigation)
+	navigation.addEventListener('scroll', () => {
+		if (navigation.clientHeight) top = navigation.scrollTop
+	}, { passive: true })
+	window.addEventListener('pagehide', () => {
+		const state = {
+			page: active?.pathname,
+			top: navigation.clientHeight ? navigation.scrollTop : top,
+			groups: Object.fromEntries(Array.from(groups, group => [group.dataset.route, group.open]))
+		}
+		try {
+			sessionStorage.setItem(key, JSON.stringify(state))
+		} catch {}
+	})
+}

@@ -19,10 +19,11 @@
  */
 
 import { DOCTYPE_HTML } from 'methanol'
+import { Header, SidebarTools } from './header.jsx'
 import { renderToc } from '../components/ThemeToCContainer.static.jsx'
 import { renderNavTree } from './nav-tree.jsx'
 
-const PAGE_TEMPLATE = async ({ PageContent, ExtraHead, components, ctx }) => {
+const PAGE_TEMPLATE = async ({ PageContent, ExtraHead, components, ctx, withBase }) => {
 	const page = ctx.page
 	const pagesByRoute = ctx.pagesByRoute
 	const pages = ctx.pages || []
@@ -30,14 +31,14 @@ const PAGE_TEMPLATE = async ({ PageContent, ExtraHead, components, ctx }) => {
 	const siteName = ctx.site.name || 'Methanol Site'
 	const title = page.title || siteName
 	const baseHref =
-		page.routeHref === '/404' || page.routeHref === '/offline' ? ctx.site.base || '/' : null
+		page.routePath === '/404' || page.routePath === '/offline' ? ctx.site.base || '/' : null
 	const toc = page.toc?.length ? renderToc(page.toc) : null
 	const hasToc = Boolean(toc)
 	const layoutClass = hasToc ? 'layout-container' : 'layout-container no-toc'
-	const { ThemeSearchBox, ThemeColorSwitch, ThemeAccentSwitch, ThemeToCContainer } = components
-	const rootPage = pagesByRoute.get('/') || pages.find((entry) => entry.routeHref === '/')
+	const { ThemeToCContainer } = components
+	const rootPage = pagesByRoute.get('/') || pages.find((entry) => entry.routePath === '/')
 	const pageFrontmatter = page.frontmatter || {}
-	const rootFrontmatter = rootPage.frontmatter || {}
+	const rootFrontmatter = rootPage?.frontmatter || {}
 	const themeLogo = '/logo.png'
 	const themeFavIcon = '/favicon.png'
 	const logo = pageFrontmatter.logo ?? rootFrontmatter.logo ?? ctx.site.logo ?? themeLogo
@@ -55,54 +56,13 @@ const PAGE_TEMPLATE = async ({ PageContent, ExtraHead, components, ctx }) => {
 	const siblings = page.getSiblings()
 	const prevPage = siblings?.prev || null
 	const nextPage = siblings?.next || null
-	const languages = Array.isArray(ctx.languages) ? ctx.languages : []
-	const currentLanguageHref = ctx.language?.href || ctx.language?.routeHref || null
 	const languageCode = pageFrontmatter.langCode ?? rootFrontmatter.langCode ?? ctx.language?.code ?? 'en'
 	const htmlLang = typeof languageCode === 'string' && languageCode.trim() ? languageCode : 'en'
 	const pagefindEnabled = ctx.site.pagefind?.enabled !== false
-	const pagefindOptions = ctx.site.pagefind?.options || null
-	const feedInfo = ctx.site.feed
-	const rssHref = feedInfo?.enabled ? feedInfo.href : null
-	const feedLabel = feedInfo?.atom ? 'Atom' : 'RSS'
 	const repoBase = ctx.site.repoBase
 	const sourceUrl = pageFrontmatter.sourceURL
 	const editUrl = sourceUrl || (repoBase && page.relativePath ? new URL(page.relativePath, repoBase).href : null)
-	const languageSelector = languages.length ? (
-		<div class="lang-switch-wrapper">
-			<select
-				class="lang-switch-select"
-				aria-label="Select language"
-				onchange="location.href=this.value"
-				value={currentLanguageHref || undefined}
-			>
-				{languages.map((lang) => {
-					const optionValue = lang.href || lang.routeHref
-					const isSelected = optionValue && optionValue === currentLanguageHref
-					return (
-						<option value={optionValue} selected={isSelected ? true : null}>
-							{lang.label}
-						</option>
-					)
-				})}
-			</select>
-			<div class="lang-switch-icon">
-				<svg
-					width="18"
-					height="18"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-				>
-					<circle cx="12" cy="12" r="10"></circle>
-					<line x1="2" y1="12" x2="22" y2="12"></line>
-					<path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
-				</svg>
-			</div>
-		</div>
-	) : null
+	const updated = page.stats?.updatedAt
 
 	return (
 		<>
@@ -110,14 +70,14 @@ const PAGE_TEMPLATE = async ({ PageContent, ExtraHead, components, ctx }) => {
 			<html lang={htmlLang}>
 				<head>
 					<meta charset="UTF-8" />
-					<meta name="viewport" content="width=device-width" />
-					<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
-					<meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)" />
+					<meta name="viewport" content="width=device-width, initial-scale=1" />
+					<meta name="theme-color" content="#ffffff" data-scheme="light" media="(prefers-color-scheme: light)" />
+					<meta name="theme-color" content="#111214" data-scheme="dark" media="(prefers-color-scheme: dark)" />
 					<title>
 						{title} | {siteName}
 					</title>
 					{baseHref ? <base href={baseHref} /> : null}
-					{favicon ? <link rel="icon" href={favicon} /> : null}
+					{favicon ? <link rel="icon" href={withBase(favicon)} /> : null}
 					<meta name="description" content={excerpt} />
 					{ogTitle ? <meta property="og:title" content={ogTitle} /> : null}
 					{ogDescription ? <meta property="og:description" content={ogDescription} /> : null}
@@ -136,159 +96,62 @@ const PAGE_TEMPLATE = async ({ PageContent, ExtraHead, components, ctx }) => {
 					<ExtraHead />
 				</head>
 				<body>
-					<input type="checkbox" id="nav-toggle" class="nav-toggle" />
-					<label class="nav-toggle-label" for="nav-toggle" aria-label="Toggle navigation">
-						<svg
-							width="24"
-							height="24"
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							stroke-width="2"
-							stroke-linecap="round"
-							stroke-linejoin="round"
-						>
-							<line x1="3" y1="12" x2="21" y2="12"></line>
-							<line x1="3" y1="6" x2="21" y2="6"></line>
-							<line x1="3" y1="18" x2="21" y2="18"></line>
-						</svg>
-					</label>
-					{pagefindEnabled ? (
-						<button class="search-toggle-label" aria-label="Open search" onclick="window.__methanolSearchOpen()">
-							<svg
-								width="24"
-								height="24"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								stroke-width="2"
-								stroke-linecap="round"
-								stroke-linejoin="round"
-							>
-								<circle cx="11" cy="11" r="8"></circle>
-								<line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-							</svg>
-						</button>
-					) : null}
-					{hasToc ? (
-						<>
-							<input type="checkbox" id="toc-toggle" class="toc-toggle" />
-							<label class="toc-toggle-label" for="toc-toggle" aria-label="Toggle table of contents">
-								<svg
-									width="20"
-									height="20"
-									viewBox="0 0 24 24"
-									fill="none"
-									stroke="currentColor"
-									stroke-width="2"
-									stroke-linecap="round"
-									stroke-linejoin="round"
-								>
-									<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
-									<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
-								</svg>
-							</label>
-						</>
-					) : null}
-					<label class="nav-scrim nav-scrim-nav" for="nav-toggle" aria-label="Close navigation"></label>
-					{hasToc ? (
-						<label class="nav-scrim nav-scrim-toc" for="toc-toggle" aria-label="Close table of contents"></label>
-					) : null}
+					<a class="skip-link" href="#main">Skip to content</a>
+					<Header ctx={ctx} siteName={siteName} logo={withBase(logo)} home={ctx.language?.routeHref || withBase('/')} components={components} hasToc={hasToc} />
 					<div class={layoutClass}>
-						<aside class="sidebar">
-							<div class="sidebar-header">
-								<div class="logo">
-									{logo ? <img src={logo} alt="logo" fetchpriority="high"/> : null}
-									<span>{siteName}</span>
+						<nav class="sidebar" id="site-nav" aria-label="Documentation">
+							<div class="nav-scroll" data-root={pagesTree.find(node => node.isIndex && !node.dir)?.routeHref || withBase('/')}>
+								<div class="panel-title">
+									<svg viewBox="0 0 24 24" aria-hidden="true">
+										<path d="M12 6Q7 3 2 5v14q5-2 10 1q5-3 10-1V5q-5-2-10 1v14" />
+									</svg>
+									Documentation
 								</div>
-								{pagefindEnabled ? <ThemeSearchBox options={pagefindOptions} /> : null}
-							</div>
-							<nav>
 								<ul data-depth="0">{await renderNavTree(pagesTree, page.routePath)}</ul>
-							</nav>
-							<div class="sidebar-footer">
-								{languageSelector}
-								<ThemeColorSwitch />
-								<ThemeAccentSwitch />
-								{rssHref ? (
-									<a class="rss-link" href={rssHref} aria-label={feedLabel} title={feedLabel}>
-										<svg
-											width="18"
-											height="18"
-											viewBox="3 3 18 18"
-											fill="none"
-											stroke="currentColor"
-											stroke-width="2"
-											stroke-linecap="round"
-											stroke-linejoin="round"
-										>
-											<path d="M4 11a9 9 0 0 1 9 9"></path>
-											<path d="M4 4a16 16 0 0 1 16 16"></path>
-											<circle cx="5" cy="19" r="1"></circle>
-										</svg>
-									</a>
-								) : null}
 							</div>
-						</aside>
-						<main class="main-content" data-pagefind-body={pagefindEnabled ? '' : null}>
-							<PageContent />
+							<SidebarTools ctx={ctx} />
+						</nav>
+						<main id="main" class="main-content">
+							<article class="prose" data-pagefind-body={pagefindEnabled ? '' : null}>
+								<PageContent />
+							</article>
 							{prevPage || nextPage ? (
-								<nav class="page-nav">
+								<nav class="page-nav" aria-label="Adjacent pages">
 									{prevPage ? (
-										<a
-											class="page-nav-card prev"
-											href={prevPage.routeHref}
-										>
-											<span class="page-nav-label">Previous</span>
-											<span class="page-nav-title">{prevPage.title || prevPage.routeHref}</span>
+										<a rel="prev" href={prevPage.routeHref}>
+											<span>Previous</span>
+											{prevPage.title || prevPage.routeHref}
 										</a>
-									) : (
-										<div class="page-nav-spacer"></div>
-									)}
+									) : null}
 									{nextPage ? (
-										<a
-											class="page-nav-card next"
-											href={nextPage.routeHref}
-										>
-											<span class="page-nav-label">Next</span>
-											<span class="page-nav-title">{nextPage.title || nextPage.routeHref}</span>
+										<a rel="next" href={nextPage.routeHref}>
+											<span>Next</span>
+											{nextPage.title || nextPage.routeHref}
 										</a>
 									) : null}
 								</nav>
 							) : null}
-							{page ? (
-								<footer class="page-meta">
-									<div class="page-meta-item">
-										{editUrl ? (
-											<>
-												<a
-													href={editUrl}
-													target="_blank"
-													rel="noopener noreferrer"
-													class="page-meta-link"
-												>
-													Edit this page
-												</a>
-												<span style="margin: 0 0.5rem; opacity: 0.5;">•</span>
-											</>
-										) : null}
-										Updated: {page.stats.updatedAt || '-'}
-									</div>
-									<div class="page-meta-item">
-										Powered by{' '}
-										<a
-											href="https://methanol.sudoMaker.com"
-											target="_blank"
-											rel="noopener noreferrer"
-											class="methanol-link"
-										>
-											Methanol
-										</a>
-									</div>
-								</footer>
-							) : null}
+							<footer class="page-meta">
+								{editUrl ? <a href={editUrl} target="_blank" rel="noopener noreferrer">Edit this page</a> : null}
+								{updated ? (
+									<time datetime={updated}>
+										Updated {new Date(updated).toLocaleDateString('en', { dateStyle: 'medium', timeZone: 'UTC' })}
+									</time>
+								) : null}
+								<span>Powered by <a href="https://methanol.sudomaker.com/">Methanol</a></span>
+							</footer>
 						</main>
-						{hasToc ? <ThemeToCContainer>{...toc}</ThemeToCContainer> : null}
+						{hasToc ? (
+							<nav id="page-nav" aria-label="On this page">
+								<div class="panel-title">
+									<svg viewBox="0 0 24 24" aria-hidden="true">
+										<path d="M3 6h18M3 12h12M3 18h15" />
+									</svg>
+									On this page
+								</div>
+								<ThemeToCContainer>{...toc}</ThemeToCContainer>
+							</nav>
+						) : null}
 					</div>
 				</body>
 			</html>

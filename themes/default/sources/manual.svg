@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 225 175" fill="none">
+	<defs>
+		<pattern id="grid" width="10" height="10" patternUnits="userSpaceOnUse">
+			<circle cx="5" cy="5" r=".95" fill="#948e83" opacity=".45"/>
+		</pattern>
+		<pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+			<path stroke="#453822" stroke-width="1.4" d="M0 0v5"/>
+		</pattern>
+	</defs>
+	<rect width="225" height="175" fill="url(#grid)"/>
+	<g stroke="#302a21" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+		<path fill="#feac17" d="m44 103 94-53 56 41-94 55z"/>
+		<path fill="url(#hatch)" d="m44 103 94-53 56 41-94 55z"/>
+		<path fill="#fffdf6" d="M39 73v26q0 4 4 7l57 32 85-49V60l-60-37z"/>
+		<path d="m100 111 85-49m-85 56 85-49m-85 56 85-49m-85 56 85-49" stroke-width="1"/>
+		<path fill="#ffac12" d="m40 70 84-49 61 36-85 50-53-31q-5-3-5 3v17q0 4 5 7l53 31v5l-57-33q-6-3-6-10V77q0-5 3-7Z"/>
+		<path d="m50 78 84-50M57 91l24 14m-24-9 10 6"/>
+		<path fill="#302a21" d="M121 106v24l7-10 8 2V98Z"/>
+		<g transform="matrix(.92 -.53 .92 .53 110 62)" stroke-width="3">
+			<path d="m-12-9-11 9 11 9M12-9 23 0 12 9M5-14-5 14"/>
+		</g>
+	</g>
+</svg>
