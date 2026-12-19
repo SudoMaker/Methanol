@@ -62,10 +62,15 @@ if ('popover' in HTMLElement.prototype) {
 		if (!panel) continue
 		const media = matchMedia(query)
 		const sync = () => {
+			// Switching to the mobile layout isn't a dismissal.
+			panel.classList.remove('can-slide')
 			panel.toggleAttribute('popover', media.matches)
 		}
 		sync()
 		media.addEventListener('change', sync)
+		panel.addEventListener('beforetoggle', (event) => {
+			if (event.newState === 'open') panel.classList.add('can-slide')
+		})
 		panel.addEventListener('click', (event) => {
 			if (panel.matches(':popover-open') && event.target.closest('a')) panel.hidePopover()
 		})
