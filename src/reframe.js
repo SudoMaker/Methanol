@@ -21,7 +21,6 @@
 import { lazy } from 'refui'
 import fnv1a from '@sindresorhus/fnv1a'
 import JSON5 from 'json5'
-import { state } from './state.js'
 
 const utf8Buffer = new Uint8Array(128)
 
@@ -49,7 +48,7 @@ export function env(parentEnv) {
 	let hydrationEnabled = true
 
 	function register(info) {
-		const { clientPath, staticPath, staticImportURL, exportName } = info
+		const { clientPath, staticImportURL, exportName, hydrateAsData } = info
 
 		if (!clientPath) {
 			return lazy(() => import(staticImportURL))
@@ -72,8 +71,7 @@ export function env(parentEnv) {
 			}
 
 			const idStr = id.toString(16)
-			const data = state.NAVIGATION !== 'static'
-			const script = data
+			const script = hydrateAsData
 				? JSON.stringify([key, id, props]).replaceAll('<', '\\u003c')
 				: `$$rfrm(${JSON.stringify(key)},${id},${Object.keys(props).length ? JSON5.stringify(props).replace(/<\/script/ig, '<\\/script') : '{}'})`
 
@@ -87,7 +85,7 @@ export function env(parentEnv) {
 						...children,
 						R.createAnchor(`]${idStr}]`, true)
 					): null,
-					R.c('script', data ? { type: 'application/json', 'data-rfrm': '' } : null, R.rawHTML(script))
+					R.c('script', hydrateAsData ? { type: 'application/json', 'data-rfrm': '' } : null, R.rawHTML(script))
 				]
 			}
 		}

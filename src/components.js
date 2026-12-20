@@ -59,7 +59,7 @@ const resolveComponentExport = (componentPath, exportName, ext) => {
 	const staticCandidate = `${componentPath}.static${ext}`
 	const clientCandidate = `${componentPath}.client${ext}`
 	const genericCandidate = `${componentPath}${ext}`
-	const ret = { exportName }
+	const ret = { exportName, hydrateAsData: state.NAVIGATION !== 'static' }
 
 	if (existsSync(staticCandidate)) {
 		ret.staticPath = staticCandidate
