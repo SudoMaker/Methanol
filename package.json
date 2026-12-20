@@ -4,6 +4,12 @@
   "description": "Static site generator powered by rEFui and MDX",
   "main": "./index.js",
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test \"checks/*.test.js\""
+  },
   "keywords": [
     "methanol",
     "refui",
@@ -14,7 +20,7 @@
     "ssg"
   ],
   "bin": {
-    "methanol": "./bin/methanol.js"
+    "methanol": "bin/methanol.js"
   },
   "files": [
     "bin/",
@@ -23,6 +29,7 @@
     "index.js",
     "LICENSE",
     "README.md",
+    "CHANGELOG.md",
     "banner.txt"
   ],
   "dependencies": {
@@ -30,14 +37,13 @@
     "@rsbuild/core": "^2.3.10",
     "@sindresorhus/fnv1a": "^4.0.0",
     "@stefanprobst/rehype-extract-toc": "^3.0.0",
-    "@swc/core": "^1.16.18",
+    "@swc/core": "^1.16.31",
     "@wooorm/starry-night": "^3.12.0",
     "chokidar": "^6.0.1",
+    "entities": "^9.0.0",
     "esbuild": "^0.28.2",
     "fast-glob": "^3.3.3",
     "gray-matter": "^4.0.3",
-    "hast-util-is-element": "^3.0.0",
-    "entities": "^8.0.0",
     "htmlparser2": "^12.0.0",
     "json5": "^2.2.3",
     "null-prototype-object": "^1.2.8",
@@ -49,17 +55,16 @@
     "rehype-starry-night": "^2.2.0",
     "remark-gfm": "^4.0.1",
     "unist-util-visit": "^5.2.0",
-    "workbox-core": "^7.4.1",
-    "workbox-routing": "^7.4.1",
-    "workbox-strategies": "^7.4.1",
     "yargs": "^18.2.1"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/SudoMaker/Methonal.git"
+    "url": "git+https://github.com/SudoMaker/Methanol.git"
   },
   "author": "Yukino Song <yukino@sudomaker.com>",
   "license": "Apache-2.0",
-  "bugs": "https://github.com/SudoMaker/Methonal/issues",
-  "homepage": "https://github.com/SudoMaker/Methonal"
+  "bugs": {
+    "url": "https://github.com/SudoMaker/Methanol/issues"
+  },
+  "homepage": "https://github.com/SudoMaker/Methanol"
 }

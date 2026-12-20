@@ -53,7 +53,7 @@ If you publish a theme as an npm package named `methanol-theme-xxx`, users can e
 - `index.js`: entrypoint that exports a theme object or a factory function (recommended).
 - `src/`: theme runtime/template modules (e.g. `src/page.jsx`).
 - `components/`: theme components (used by MDX).
-- `pages/`: theme-provided pages (e.g. `_404.mdx`, `offline.mdx`).
+- `pages/`: theme-provided pages (e.g. `404.mdx`, `offline.mdx`).
 - `public/`: theme static assets (merged with user `public/`).
 - `sources/`: extra source mappings exposed via `theme.sources`.
 

@@ -1,23 +1,26 @@
 # Methanol
 
-Opinionated MDX-first static site generator powered by rEFui + Rsbuild.
+Methanol builds documentation sites and blogs from Markdown, MDX and rEFui components.
 
-For full documentation and examples, visit [Methanol Docs](https://methanol.sudomaker.com/).
+Read the [0.2.0 upgrade notes](CHANGELOG.md) or visit [Methanol Docs](https://methanol.sudomaker.com/) for examples.
 
 ## Quick start
 
+Use Node.js 24 or later. In your site directory, install Methanol and start the development server.
+
 ```bash
-# build
-npx methanol build
-
-# dev server
+npm install --save-dev methanol
 npx methanol dev
+```
 
-# preview the production build
+Create `pages/index.mdx` to replace the starter page. Build and preview the production output with these commands.
+
+```bash
+npx methanol build
 npx methanol serve
 ```
 
-From this repo, use `node bin/methanol.js [dev|build|serve]`.
+For search, install `pagefind` as a development dependency in the site and enable `pagefind` in the config. From a Methanol source checkout, use `node bin/methanol.js [dev|build|serve]`.
 
 ## Project layout
 
@@ -141,7 +144,7 @@ Development uses hot reload. The compiler setting applies to production client c
 
 ## How pages are built
 
-Methanol discovers Markdown, MDX and standalone HTML files together. User pages override theme pages. A Markdown or MDX page takes precedence over a standalone HTML file at the same route. A page like `guide.mdx` produces `guide.html`, while `guide/index.mdx` produces `guide/index.html`.
+Methanol discovers Markdown, MDX and standalone HTML files together. User pages override theme pages. A Markdown or MDX page takes precedence over a standalone HTML file at the same route. In static and hybrid builds, `guide.mdx` produces `guide.html`, while `guide/index.mdx` produces `guide/index.html`. App builds write the articles to `guide.html.bin` and `guide/index.html.bin` and share one HTML shell.
 
 The [build pipeline](src/build-system.js) assigns each Markdown page to one worker. All workers share the resulting titles and tables of contents before rendering, so navigation can link to headings on other pages. The [MDX cache](src/mdx-cache.js) records local links resolved during compilation. Adding or removing a link target invalidates the cached result.
 
@@ -149,7 +152,7 @@ The [HTML pipeline](src/html/build-html.js) collects assets from rendered and st
 
 ## Verification
 
-Run `node --test checks/*.test.js` to check routing, MDX links, navigation and asset rewriting. The [TLA-ts checks](checks/README.md) cover build ordering, live edits, navigation, offline cache ownership, search, paths and blog visibility.
+In the source checkout, run `npm test` to check the package entry points, routing, MDX links, navigation, asset rewriting and offline updates. The [TLA-ts checks](https://github.com/SudoMaker/Methanol/blob/master/checks/README.md) cover build ordering, live edits, navigation, offline cache ownership, search, paths and blog visibility.
 
 ## CLI notes
 
