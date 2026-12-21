@@ -46,8 +46,12 @@ const printBanner = async () => {
 }
 
 const main = async () => {
-	await printBanner()
 	const command = cli.command
+	if (command === 'check') {
+		const { checkSite } = await import('./check.js')
+		return checkSite()
+	}
+	await printBanner()
 	if (!command) {
 		cli.showHelp()
 		process.exit(1)

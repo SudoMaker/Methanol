@@ -18,7 +18,11 @@
  * under the License.
  */
 
-import { state } from './state.js'
+import { Console } from 'node:console'
+import { cli, state } from './state.js'
+
+// Reserve stdout for the report, including while site config and plugins load.
+if (cli.command === 'check' && cli.argv.json) globalThis.console = new Console(process.stderr)
 
 // Resolve project dependencies, worker paths and deployment tools from the
 // same directory as a direct invocation inside the site.

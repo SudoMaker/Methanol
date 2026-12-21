@@ -72,10 +72,10 @@ const highlightCode = (options) => async (tree, file) => {
 	return select(languages, options)(tree, file)
 }
 
-const compileMdxSource = async (page) => {
+export const compileMdxSource = async (page, inspect) => {
 	const { content, path, frontmatter } = page
-	const { record, result } = await readCompiledMdxCache(page)
-	if (result) return result
+	const cache = inspect ? null : await readCompiledMdxCache(page)
+	if (cache?.result) return cache.result
 
 	const config = await resolveUserMdxConfig()
 	const remarkPlugins = state.GFM_ENABLED ? [remarkGfm] : []
@@ -83,7 +83,8 @@ const compileMdxSource = async (page) => {
 	const highlighting = frontmatter.starryNight == null
 		? { enabled: state.STARRY_NIGHT_ENABLED }
 		: resolveStarryNightConfig(frontmatter.starryNight)
-	if (highlighting.enabled) rehypePlugins.push([highlightCode, highlighting.options])
+	if (inspect) rehypePlugins.push(() => inspect)
+	else if (highlighting.enabled) rehypePlugins.push([highlightCode, highlighting.options])
 	rehypePlugins.push(linkResolve, methanolCtx)
 	const options = {
 		outputFormat: 'function-body',
@@ -96,12 +97,13 @@ const compileMdxSource = async (page) => {
 		rehypePlugins
 	}
 	const file = await compile({ value: content, path }, options)
+	if (inspect) return
 	const compiled = {
 		code: String(file),
 		development: Boolean(options.development),
 		links: Array.from(file.data.methanolLinks || [])
 	}
-	await writeCompiledMdxCache(record, compiled)
+	await writeCompiledMdxCache(cache.record, compiled)
 	return compiled
 }
 

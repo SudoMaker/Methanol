@@ -53,10 +53,17 @@ const parseFrontmatter = (raw) => {
 
 const parsePageMetadata = async (path) => {
 	const raw = await readFile(path, 'utf-8')
-	const { data: frontmatter, content, matter } = parseFrontmatter(raw)
+	let parsed
+	try {
+		parsed = parseFrontmatter(raw)
+	} catch (cause) {
+		throw Object.assign(new Error(`Invalid frontmatter in ${path}`, { cause }), { path, code: 'frontmatter' })
+	}
+	const { data: frontmatter, content, matter } = parsed
 	const title = frontmatter.title
 	return {
 		content,
+		contentLineOffset: raw.slice(0, raw.length - content.length).split('\n').length - 1,
 		frontmatter,
 		matter,
 		title
@@ -135,6 +142,7 @@ export const buildPageEntry = async ({ path, pagesDir, source, refresh = false }
 		hiddenByFrontmatter,
 		exclude,
 		content: metadata.content,
+		contentLineOffset: metadata.contentLineOffset,
 		frontmatter: metadata.frontmatter,
 		toc: derived?.toc || null,
 		matter: metadata.matter ?? null,

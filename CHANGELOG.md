@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Run `methanol check` to find Markdown and MDX compilation errors, broken page links and missing anchors. Add `--json` for structured diagnostics.
 - Added `cloudflare-workers` for Workers Static Assets. Methanol uses `cf` for previews and `--prod` for production. Existing `cloudflare-pages` projects continue to use Wrangler.
 
 ## 0.2.3
