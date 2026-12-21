@@ -65,15 +65,12 @@ function scripts(root) {
 	return Array.from(root.querySelectorAll('script[type="module"]'), script => script.getAttribute('src'))
 }
 
-function pageFile(url, anchor, base, appFile) {
+function pageFile(url, anchor, base) {
 	if (url.origin !== location.origin || !url.pathname.startsWith(base) || url.pathname === location.pathname) return
 	if (anchor instanceof HTMLFormElement || anchor?.hasAttribute('data-methanol-reload') ||
 		anchor?.relList?.contains('external') || anchor?.hasAttribute('download') ||
 		(anchor?.target && anchor.target !== '_self')) return
-	if (appFile) return appFile(url.pathname)
-	const name = url.pathname.slice(url.pathname.lastIndexOf('/') + 1)
-	if (name.endsWith('.html')) return url.pathname
-	if (!name.includes('.')) return '/' + htmlFileForRoute(url.pathname)
+	return appArticleFile(url.pathname)
 }
 
 function keepLandingPage(initial) {
@@ -115,7 +112,6 @@ export async function startNavigation(hydrate, pageScripts) {
 	const navigation = window.navigation
 	const enabled = process.env.NODE_ENV === 'production' && navigation && modules && window.DecompressionStream
 	const app = __METHANOL_APP__ && process.env.NODE_ENV === 'production'
-	const appFile = app ? appArticleFile : null
 	let pending
 	let cancelIntent
 	window.addEventListener('pagehide', event => {
@@ -139,7 +135,7 @@ export async function startNavigation(hydrate, pageScripts) {
 		}
 		pending = new AbortController()
 		const missing = performance.getEntriesByType('navigation')[0]?.responseStatus === 404
-		const file = (!missing && appFile(location.pathname)) || base + '404.html'
+		const file = (!missing && appArticleFile(location.pathname)) || base + '404.html'
 		await visit(file, pending.signal, true)
 	} else {
 		if (enabled) keepLandingPage(initial)
@@ -154,7 +150,7 @@ export async function startNavigation(hydrate, pageScripts) {
 
 	cancelIntent = watchIntent((anchor, signal) => {
 		if (!lifecycle.managed) return
-		const file = pageFile(new URL(anchor.href), anchor, base, appFile)
+		const file = pageFile(new URL(anchor.href), anchor, base)
 		if (file) return read(file + '.bin', signal)
 	})
 
@@ -254,8 +250,8 @@ export async function startNavigation(hydrate, pageScripts) {
 				// The destination may be a server route outside the app. Give
 				// the host one chance to serve it, including an actual HTTP 404.
 				if (!first && error.cause?.status === 404) return location.reload()
-				const fallback = error.cause?.status === 404 ? appFile(base + '404')
-					: error.cause instanceof TypeError || error.cause?.status === 503 ? appFile(base + 'offline') : null
+				const fallback = error.cause?.status === 404 ? appArticleFile(base + '404')
+					: error.cause instanceof TypeError || error.cause?.status === 503 ? appArticleFile(base + 'offline') : null
 				if (fallback && file !== fallback && file !== base + 'offline.html') return visit(fallback, signal, first)
 				showFailure(error)
 				return
@@ -271,7 +267,7 @@ export async function startNavigation(hydrate, pageScripts) {
 		if (url.pathname !== location.pathname) pending?.abort()
 		if (!event.canIntercept || event.formData || event.navigationType === 'reload' ||
 			(event.navigationType === 'traverse' && !event.destination.sameDocument)) return
-		const file = pageFile(url, event.sourceElement, base, appFile)
+		const file = pageFile(url, event.sourceElement, base)
 		if (!file) return
 		if (!lifecycle.managed) {
 			// A legacy page script needs document teardown, including on Back.

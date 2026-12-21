@@ -48,7 +48,8 @@ export const linkResolve = () => (tree, file) => {
 			if (!containsPath(root, target)) continue
 			if (!dependencies.has(target)) dependencies.set(target, existsSync(target))
 			if (dependencies.get(target)) {
-				node.properties.href = stem + suffix
+				// Standalone files must reach the host before its app-shell rewrite.
+				if (ext.toLowerCase() !== '.html') node.properties.href = stem + suffix
 				break
 			}
 		}

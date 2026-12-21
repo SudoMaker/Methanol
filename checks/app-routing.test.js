@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
 import { buildSync } from 'esbuild'
 import '../src/register-loader.js'
 import { appRouteRules } from '../src/routes.js'
@@ -7,6 +8,37 @@ import { decodeArticle, expandArticle } from '../src/client/article.js'
 
 const { createAppRenderer, prepareArticle, encodeArticle } = await import('../src/html/app.js')
 const { createRewriteResources } = await import('../src/html/worker-html.js')
+
+test('hybrid and app bundles exclude authored and public HTML from article routing', async t => {
+	const { createSiteBundler } = await import('../src/bundle.js')
+	const { state } = await import('../src/state.js')
+	const previous = { ...state }
+	t.after(() => Object.assign(state, previous))
+	state.STATIC_DIR = resolve('checks/fixtures')
+	state.PAGES_CONTEXT = {
+		site: { base: '/docs/' },
+		pagesAll: [{ routeHref: '/docs/guide' }],
+		htmlByRoute: new Map([['/ja/紹介', 'ja/紹介.html'], ['/demo/', 'demo/index.html']])
+	}
+	for (const mode of ['hybrid', 'app']) {
+		state.NAVIGATION = mode
+		const { rsbuild } = await createSiteBundler({}, null, null, [])
+		const { define } = rsbuild.getRsbuildConfig().source
+		const rules = JSON.parse(define.__METHANOL_APP_RULES__)
+		assert.deepEqual(rules.standalone, ['/docs/custom.html', '/docs/demo', '/docs/demo/index.html', '/docs/ja/%E7%B4%B9%E4%BB%8B.html'])
+	}
+})
+
+test('only public documents that survive the render can bypass article routing', () => {
+	for (const navigation of ['hybrid', 'app']) {
+		const rules = appRouteRules({
+			site: { base: '/docs/', navigation },
+			pagesAll: [{ routeHref: '/docs/' }, { routeHref: '/docs/guide' }],
+			htmlByRoute: new Map()
+		}, ['guide.html', 'index.html'])
+		assert.deepEqual(rules.standalone, navigation === 'app' ? ['/docs/guide.html'] : [])
+	}
+})
 
 test('app resolves clean links from the URL and bundles only exceptions', async () => {
 	const ordinary = Array.from({ length: 1800 }, (_, i) => '/docs/api/page-' + i)

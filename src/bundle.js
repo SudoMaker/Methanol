@@ -35,7 +35,8 @@ const makeInputKey = (prefix, value) => `${prefix}-${hashMd5(value).slice(0, 12)
 export const createSiteBundler = async (sourceEntries, userConfig, dev = null, pageScripts) => {
 	const virtualModules = createMethanolVirtualModules(() => dev ? dev.pageScripts : pageScripts)
 	const app = !dev && state.NAVIGATION === 'app'
-	const publicFiles = app && state.STATIC_DIR ? await fg('**/*', { cwd: state.STATIC_DIR, onlyFiles: true }) : []
+	const inPlace = !dev && state.NAVIGATION !== 'static'
+	const publicFiles = inPlace && state.STATIC_DIR ? await fg('**/*', { cwd: state.STATIC_DIR, onlyFiles: true }) : []
 	const publicDir = !state.STATIC_DIR
 		? false
 		: { name: state.STATIC_DIR, copyOnBuild: !dev, watch: false }
@@ -53,7 +54,7 @@ export const createSiteBundler = async (sourceEntries, userConfig, dev = null, p
 			define: {
 				__METHANOL_NAVIGATION__: JSON.stringify(state.NAVIGATION !== 'static'),
 				__METHANOL_APP__: JSON.stringify(app),
-				__METHANOL_APP_RULES__: JSON.stringify(app ? appRouteRules(state.PAGES_CONTEXT, publicFiles) : null)
+				__METHANOL_APP_RULES__: JSON.stringify(inPlace ? appRouteRules(state.PAGES_CONTEXT, publicFiles) : null)
 			},
 			entry: sourceEntries,
 			include: sourceDirs

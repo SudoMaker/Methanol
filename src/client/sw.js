@@ -417,58 +417,40 @@ function fetchWithTimeout(request, timeout = 8000) {
 	]).finally(() => clearTimeout(timer))
 }
 
-async function fetchWithCleanUrlFallback(event, originalRequest, { usePreload = true, allowNotOk = false } = {}) {
-	const originalUrl = new URL(originalRequest.url)
-
+async function fetchWithCleanUrlFallback(event, originalRequest) {
 	// Prefer preload response for the ORIGINAL navigation URL
-	if (usePreload && event.preloadResponse) {
+	if (isHtmlNavigation(originalRequest) && event.preloadResponse) {
 		try {
 			// Ensure preload has a chance to settle to avoid Chrome cancellation warnings.
 			event.waitUntil(event.preloadResponse.catch(() => {}))
 			const preloaded = await event.preloadResponse
-			if (preloaded && preloaded.ok) return preloaded
+			if (preloaded) return preloaded
 		} catch {}
 	}
 
 	try {
-		const res = await fetchWithTimeout(
-			new Request(originalRequest.url, {
-				method: 'GET',
-				headers: originalRequest.headers,
-				credentials: originalRequest.credentials,
-				redirect: 'follow',
-				referrer: originalRequest.referrer,
-				referrerPolicy: originalRequest.referrerPolicy,
-				integrity: originalRequest.integrity,
-				cache: originalRequest.cache
-			})
-		)
-		if (res && (allowNotOk || res.ok)) return res
+		// Document requests use manual redirects. Following a host's clean-URL
+		// redirect here would make respondWith return an invalid navigation.
+		return await fetchWithTimeout(originalRequest)
 	} catch {}
 
-	const fallback = htmlFallback(originalUrl.pathname)
-
-	if (!fallback) {
-		return null
-	}
-
-	const u2 = new URL(originalUrl.toString())
-	u2.pathname = fallback
+	const url = new URL(originalRequest.url)
+	const fallback = htmlFallback(url.pathname)
+	if (!fallback) return null
+	url.pathname = fallback
 
 	try {
-		const req2 = new Request(u2.toString(), {
-			method: 'GET',
+		const request = new Request(url, {
 			headers: originalRequest.headers,
 			credentials: originalRequest.credentials,
-			redirect: 'follow',
+			redirect: originalRequest.redirect,
 			referrer: originalRequest.referrer,
 			referrerPolicy: originalRequest.referrerPolicy,
 			integrity: originalRequest.integrity,
 			cache: originalRequest.cache
 		})
 
-		const res2 = await fetchWithTimeout(req2)
-		if (res2 && (allowNotOk || res2.ok)) return res2
+		return await fetchWithTimeout(request)
 	} catch {}
 
 	return null
@@ -525,7 +507,12 @@ const handleNavigationRequest = async (event, request, index) => {
 				const cached = await matchCache(ASSETS_CACHE, article)
 				if (cached) known = !(await articleVersion(article, groups, cached)).missing
 			}
-			if (known) return serveCachedFile(new Request(SHELL_URL), index.get(SHELL_URL), PAGES_CACHE)
+			if (known) {
+				const shell = await serveCachedFile(new Request(SHELL_URL), index.get(SHELL_URL), PAGES_CACHE)
+				// After eviction the host may redirect index.html to /. Only the
+				// shell body belongs to this deep link, never its redirect chain.
+				return shell.redirected ? new Response(shell.body, shell) : shell
+			}
 		}
 	}
 	const normalizedKey = normalizeNavigationURL(new URL(request.url)).toString()
@@ -538,10 +525,7 @@ const handleNavigationRequest = async (event, request, index) => {
 		const shouldRevalidate = shouldRevalidateCached(cached, manifestRevision)
 		if (cached && !shouldRevalidate) return cached
 		if (cached && shouldRevalidate) {
-			const fresh = await fetchWithCleanUrlFallback(event, request, {
-				usePreload: isHtmlNavigation(request),
-				allowNotOk: true
-			})
+			const fresh = await fetchWithCleanUrlFallback(event, request)
 			if (fresh && fresh.status === 200) {
 				await putCache(PAGES_CACHE, normalizedKey, fresh.clone(), manifestRevision)
 				return fresh
@@ -554,10 +538,7 @@ const handleNavigationRequest = async (event, request, index) => {
 		}
 	}
 
-	const fresh = await fetchWithCleanUrlFallback(event, request, {
-		usePreload: isHtmlNavigation(request),
-		allowNotOk: true
-	})
+	const fresh = await fetchWithCleanUrlFallback(event, request)
 	if (fresh && fresh.status === 200) {
 		if (inManifest) {
 			await putCache(PAGES_CACHE, normalizedKey, fresh.clone(), manifestRevision)

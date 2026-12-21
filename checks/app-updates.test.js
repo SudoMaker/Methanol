@@ -112,3 +112,37 @@ test('offline reads do not mark stale bytes current, and removed articles stay r
 	assert.equal((await next.read(other)).status, 404)
 	assert.ok(!next.requests.includes(other))
 })
+
+test('clean URL redirects belong to the browser, internal shell redirects stay private', async () => {
+	let handle
+	const manifest = {
+		hash: 'build',
+		entries: [{ url: '/manual/guide.html.bin' }, { url: '/manual/index.html' }]
+	}
+	const requests = []
+	runInNewContext(outputFiles[0].text.replaceAll('__METHANOL_MANIFEST_HASH__', manifest.hash), {
+		self: {
+			location: new URL('sw.js', scope),
+			registration: { scope },
+			addEventListener(name, fn) { if (name === 'fetch') handle = fn }
+		},
+		URL, Request, Response, Headers, setTimeout, clearTimeout,
+		caches: { open: async () => ({ match: async () => undefined, put: async () => {} }) },
+		async fetch(request) {
+			if (typeof request === 'string') return Response.json(manifest)
+			requests.push([request.url, request.redirect])
+			if (request.url === scope + 'custom.html') return Response.redirect(scope + 'custom', 308)
+			return Object.defineProperty(new Response('shell'), 'redirected', { value: true })
+		}
+	})
+
+	const read = filename => new Promise(resolve => {
+		handle({ request: new Request(scope + filename, { redirect: 'manual' }), respondWith: resolve })
+	})
+	const custom = await read('custom.html')
+	assert.equal(custom.status, 308)
+	const shell = await read('guide.html')
+	assert.equal(shell.redirected, false)
+	assert.equal(await shell.text(), 'shell')
+	assert.deepEqual(requests, [[scope + 'custom.html', 'manual'], [scope + 'index.html', 'follow']])
+})

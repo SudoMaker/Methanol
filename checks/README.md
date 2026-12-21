@@ -30,6 +30,8 @@ On a production preview, monitor document and fetch requests with the service wo
 
 For both `--navigation hybrid` and `--navigation app`, serve a production build. Follow a link between two articles, then go Back and Forward. Verify the sidebar node stays connected, the highlighted link follows the URL and the scroll position returns. Delay a response and follow a second link. Only the second page should appear. Visit a page with a script twice and verify one setup per visit and one cleanup per departure. With a controlling service worker, revisit a cached page offline and reload it. Disable JavaScript and confirm hybrid still shows the complete sidebar.
 
+In hybrid and app builds, hover over a link to a standalone `custom.html`, then follow it. Expect one document load and no `custom.html.bin` request. Repeat with the clean URL `/custom` on preview and with a controlling service worker. An explicit `.html` link to an MDX article should still navigate in place.
+
 For an app build, count the published HTML files. Expect one `index.html` plus any standalone HTML assets. Open a deep URL with a query and heading directly. Verify it serves the same initial shell as the homepage, followed by the correct article and heading. Search in each language and open a result. After service worker installation, reload that first deep link offline and try an unread page. The first should be readable and the second should show the offline page.
 
 On a fresh app visit with a throttled connection, verify the first article request goes directly to the payload for the URL. There should be no `routes.json` or `assets/revisions/` request. For a shared sidebar the layout and menu should overlap in the network trace. A page with no outlets should need neither request.

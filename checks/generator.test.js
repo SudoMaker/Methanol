@@ -38,6 +38,18 @@ test('preview and development strip only a complete base and preserve encoded pa
 	assert.equal(requestPath('/bad%escape', ''), null)
 })
 
+test('links to an actual HTML document retain the filename, query and fragment', async t => {
+	const previous = state.PAGES_DIR
+	t.after(() => { state.PAGES_DIR = previous })
+	state.PAGES_DIR = resolve('checks/fixtures')
+	const file = await compile({
+		path: resolve(state.PAGES_DIR, 'guide/routing.mdx'),
+		value: '[Custom HTML](../custom.html?lang=ja#intro)'
+	}, { rehypePlugins: [linkResolve] })
+	assert.ok(String(file).includes('../custom.html?lang=ja#intro'))
+	assert.equal(file.data.methanolLinks.get(resolve(state.PAGES_DIR, 'custom.html')), true)
+})
+
 test('only parsed links contribute cache dependencies, including absent candidates', async t => {
 	const previous = state.PAGES_DIR
 	t.after(() => { state.PAGES_DIR = previous })

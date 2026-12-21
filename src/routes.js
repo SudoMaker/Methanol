@@ -60,7 +60,12 @@ export function appRouteRules({ pagesAll, htmlByRoute, site }, publicFiles) {
 	const files = new Set(paths.map(path => '/' + htmlFileForRoute(path)))
 	const standalone = new Set(Array.from(htmlByRoute.keys(), path => new URL(htmlFileForRoute(path), base).pathname))
 	for (const file of publicFiles) {
-		if (file.endsWith('.html') || !posix.extname(file)) standalone.add(new URL(file, base).pathname)
+		if (!file.endsWith('.html') && posix.extname(file)) continue
+		const pathname = new URL(file, base).pathname
+		// Rendered HTML is written after public assets. App builds only
+		// replace the root index, while hybrid builds write every page.
+		if (site.navigation === 'app' ? file === 'index.html' : files.has(pathname)) continue
+		standalone.add(pathname)
 	}
 	for (const file of standalone) {
 		if (!file.endsWith('/index.html')) continue

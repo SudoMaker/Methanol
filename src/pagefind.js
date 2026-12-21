@@ -132,11 +132,12 @@ const indexArticles = async (entry, { pagesAll, htmlByRoute }) => {
 			const filename = htmlFileForRoute(route)
 			if (matches && !matches(filename)) return
 			const file = join(state.DIST_DIR, filename)
-			const content = htmlByRoute.has(route)
+			const standalone = htmlByRoute.has(route)
+			const content = standalone
 				? await readFile(file, 'utf8')
 				: await expandArticle(JSON.parse(gunzipSync(await readFile(file + '.bin'))), '', layouts)
 			// Pagefind adds the site's base path when resolving results in the browser.
-			const url = options.keepIndexUrl && route.endsWith('/') ? route + 'index.html' : route
+			const url = standalone || (options.keepIndexUrl && route.endsWith('/')) ? '/' + filename : route
 			const { errors } = await index.addHTMLFile({ url, content })
 			if (errors.length) throw new Error(`Pagefind (${route}): ${errors.join('\n')}`)
 		})
@@ -158,7 +159,7 @@ export const runPagefind = async (pagesContext) => {
 		logger.warn('Pagefind not found; skipping search indexing.')
 		return false
 	}
-	const logEnabled = state.CURRENT_MODE === 'production' && cli.command === 'build' && !cli.CLI_VERBOSE
+	const logEnabled = state.CURRENT_MODE === 'production' && !cli.CLI_VERBOSE
 	const stageLogger = createStageLogger(logEnabled)
 	const token = stageLogger.start('Indexing search')
 
