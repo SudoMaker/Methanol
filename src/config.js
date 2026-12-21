@@ -25,7 +25,7 @@ import { pathToFileURL, fileURLToPath } from 'url'
 import { containsPath } from './files.js'
 import { mergeRsbuildConfig } from '@rsbuild/core'
 import { projectRequire } from './node-loader.js'
-import { cli, state } from './state.js'
+import { cli, state, hostingTargets } from './state.js'
 import { HTMLRenderer } from './renderer.js'
 import { reframeEnv } from './components.js'
 import { env as createEnv } from './reframe.js'
@@ -409,6 +409,10 @@ export const applyConfig = async (config, mode) => {
 		throw new Error('navigation must be "static", "hybrid" or "app"')
 	}
 	state.NAVIGATION = navigation
+	state.HOSTING = cli.argv.hosting ?? config.hosting ?? null
+	if (state.HOSTING !== null && !hostingTargets.includes(state.HOSTING)) {
+		throw new Error(`hosting must be one of ${hostingTargets.join(', ')}`)
+	}
 	state.REFUI_COMPILER_MODE = config.refuiCompiler ?? 'template'
 	if (!['template', 'ops', 'preserve'].includes(state.REFUI_COMPILER_MODE)) {
 		throw new Error('refuiCompiler must be "template", "ops" or "preserve"')
@@ -616,6 +620,7 @@ export const createSite = () => {
 		distDir: state.DIST_DIR,
 		mode: state.CURRENT_MODE,
 		navigation: state.NAVIGATION,
+		hosting: state.HOSTING,
 		pagefind: {
 			enabled: state.PAGEFIND_ENABLED,
 			options: state.PAGEFIND_OPTIONS || null,

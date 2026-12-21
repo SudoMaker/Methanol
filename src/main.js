@@ -21,6 +21,7 @@
 import { loadUserConfig, applyConfig, createSite } from './config.js'
 import { runRsbuildDev } from './dev-server.js'
 import { buildSite } from './build-system.js'
+import { deploymentCommand, runDeployment } from './deploy.js'
 import { runRsbuildPreview } from './preview-server.js'
 import { cli, state } from './state.js'
 import { HTMLRenderer } from './renderer.js'
@@ -58,16 +59,21 @@ const main = async () => {
 	const normalizedCommand = command === 'preview' ? 'serve' : command
 	const isDev = normalizedCommand === 'dev'
 	const isPreview = normalizedCommand === 'serve'
-	const isBuild = normalizedCommand === 'build'
+	const isDeploy = normalizedCommand === 'deploy'
+	const isBuild = normalizedCommand === 'build' || isDeploy
 	const mode = isDev ? 'development' : 'production'
 	const config = await loadUserConfig(mode, cli.CLI_CONFIG_PATH)
 	await applyConfig(config, mode)
+	// Switching providers must not reuse another provider's destination.
+	const defaults = config.hosting && config.hosting !== state.HOSTING ? undefined : config.deploy
+	const deployment = isDeploy ? deploymentCommand(state.HOSTING, state.DIST_DIR, defaults, cli.argv) : null
 	const hookContext = {
 		mode,
 		root: state.ROOT_DIR,
 		command: normalizedCommand,
 		isDev,
 		isBuild,
+		isDeploy,
 		isPreview,
 		HTMLRenderer,
 		site: createSite(),
@@ -98,6 +104,7 @@ const main = async () => {
 		logger.success(
 			`Build complete! Processed ${style.bold(totalPages)} ${pageLabel} in ${style.bold(timeString)}.`
 		)
+		if (deployment) runDeployment(deployment, cli.argv['dry-run'])
 		return
 	}
 	cli.showHelp()

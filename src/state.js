@@ -23,6 +23,7 @@ import yargs from 'yargs/yargs'
 import { hideBin } from 'yargs/helpers'
 
 const PROJECT_ROOT = resolve('.')
+export const hostingTargets = ['cloudflare-pages', 'netlify', 'vercel', 'nginx', 'caddy', 'apache']
 
 const withCommonOptions = (y) =>
 	y
@@ -162,11 +163,26 @@ const withCommonOptions = (y) =>
 			default: undefined
 		})
 
+const withBuildOptions = y => withCommonOptions(y)
+	.option('hosting', {
+		describe: 'Generate routing rules for the deployment host',
+		choices: hostingTargets,
+		requiresArg: true
+	})
+
 const parser = yargs(hideBin(process.argv))
 	.scriptName('methanol')
 	.usage('Usage: $0 <command> [options]')
 	.command('dev [input]', 'Start the Methanol dev server', withCommonOptions)
-	.command('build [input] [output]', 'Build the static site', withCommonOptions)
+	.command('build [input] [output]', 'Build the static site', withBuildOptions)
+	.command('deploy [input] [output]', 'Build and deploy the site', y => withBuildOptions(y)
+		.parserConfiguration({ 'camel-case-expansion': false })
+		.option('project', { type: 'string', requiresArg: true, describe: 'Cloudflare Pages, Netlify or Vercel project' })
+		.option('branch', { type: 'string', requiresArg: true, describe: 'Cloudflare Pages deployment branch' })
+		.option('prod', { type: 'boolean', describe: 'Publish to production on Netlify or Vercel' })
+		.option('target', { type: 'string', requiresArg: true, describe: 'Rsync destination for a self-hosted server' })
+		.option('dry-run', { type: 'boolean', describe: 'Build and show the deployment command without uploading' })
+		.strict())
 	.command('serve [input] [output]', 'Serve the production build', withCommonOptions)
 	.command('preview [input] [output]', false, withCommonOptions)
 	.help()
@@ -228,6 +244,7 @@ export const state = {
 	USER_RSBUILD_CONFIG: null,
 	REFUI_COMPILER_MODE: 'template',
 	NAVIGATION: 'static',
+	HOSTING: null,
 	USER_MDX_CONFIG: null,
 	USER_ASSETS_DIR: null,
 	THEME_ASSETS_DIR: null,

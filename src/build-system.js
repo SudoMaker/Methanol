@@ -34,6 +34,7 @@ import { runRsbuildBuild } from './bundle.js'
 import { runPagefind } from './pagefind.js'
 import { generateRssFeed, selectFeedPages } from './feed.js'
 import { buildPrecacheManifest, patchServiceWorker, writeWebManifest } from './pwa.js'
+import { writeHostingRules } from './hosting.js'
 
 export const buildSite = async (runHooks) => {
 	const logger = createStageLogger(!cli.CLI_VERBOSE)
@@ -125,6 +126,7 @@ export const buildSite = async (runHooks) => {
 			await patchServiceWorker({ distDir: state.DIST_DIR, manifestHash: precache.manifestHash })
 		}
 	}
+	if (state.HOSTING) await writeHostingRules(pagesContext.site, state.USER_ASSETS_DIR)
 	await runHooks('postBuild', pagesContext)
 	return pages.length + htmlByRoute.size
 }
