@@ -1,5 +1,12 @@
 # Methanol release notes
 
+## Unreleased
+
+- Generate fallback rules with `--hosting` and use [`methanol deploy`](README.md#hosting-and-deployment) to build and upload a site. Check the destination first with `--dry-run`.
+- Hybrid and app navigation leave standalone HTML links to the browser. Markdown links and app search results preserve the file URL.
+- The service worker respects clean URL redirects and preserves deep links when it needs a fresh copy of the app shell.
+- [Page scripts](README.md#page-scripts) can export `onload` and `onunload`. Existing `prepare` and `cleanup` exports keep working.
+
 ## 0.2.0
 
 ### Upgrading from 0.1.x

@@ -20,7 +20,7 @@ npx methanol build
 npx methanol serve
 ```
 
-For search, install `pagefind` as a development dependency in the site and enable `pagefind` in the config. From a Methanol source checkout, use `node bin/methanol.js [dev|build|serve]`.
+For search, install `pagefind` as a development dependency in the site and enable `pagefind` in the config. From a Methanol source checkout, use `node bin/methanol.js [dev|build|serve|deploy]`.
 
 ## Project layout
 
@@ -96,11 +96,13 @@ export default () => ({
 })
 ```
 
-Choose hybrid when readers and crawlers need a complete first render without JavaScript. Choose app when reducing the published size matters more. App mode compiles MDX into article regions, shares layout files, and generates a single HTML entry point. An authored standalone HTML file remains independent. Use Markdown or MDX at the site root because app mode owns `index.html`.
+Choose hybrid when readers and crawlers need a complete first render without JavaScript. Choose app when reducing the published size matters more. App mode compiles MDX into article regions, shares layout files, and generates a single HTML entry point. Use Markdown or MDX at the site root because app mode owns `index.html`.
+
+In both modes, standalone HTML files in `pages/` and `public/` open in a new document. Methanol skips article prefetch and in-place navigation for these links. Link directly to the filename, for example `/custom.html`, so the host can serve it before applying any shell rewrite.
 
 **Deployment.** Deploy the whole output directory. Both in-place modes need `assets/navigation/` and `.html.bin` files. The latter contain gzip-compressed JSON. Serve them as binary files without adding a `Content-Encoding` header for the embedded gzip stream.
 
-In app mode, configure the host to serve the site's `index.html` for document routes, including direct visits to nested pages and reloads. Preserve the requested URL. Serve static files, Pagefind and article data directly, returning an error for missing assets. For example, a request for `/guide/install` should receive the shell and a request for `/guide/install.html.bin` should receive the article. Methanol preview handles this automatically.
+In app mode, configure the host to serve the site's `index.html` for document routes, including direct visits to nested pages and reloads. Preserve the requested URL. Serve static files, Pagefind and article data directly. For example, a request for `/guide/install` should receive the shell and a request for `/guide/install.html.bin` should receive the article. Methanol preview handles this automatically. See [hosting and deployment](#hosting-and-deployment) for production presets.
 
 The shell derives the article filename from the URL. The client bundle includes exceptions for slashless directory links, dotted article names and standalone files. There is no separate route index. The first article identifies its layout and sidebar so the browser can fetch both in parallel. A page without outlets carries its small document wrapper in the article response.
 
@@ -120,10 +122,10 @@ Offline readers can keep using cached content until the worker can check the upd
 
 ### Page scripts
 
-For `pages/guide.mdx`, put this in `pages/guide.js`. With hybrid or app navigation, Methanol imports the module once and runs `prepare` on each visit, including a direct visit or history traversal. Development uses the same hooks with normal page loads.
+For `pages/guide.mdx`, put this in `pages/guide.js`. With hybrid or app navigation, Methanol imports the module once and calls `onload` after component hydration on each visit, including the first visit, Back and Forward. Development uses the same hooks with normal page loads.
 
 ```js
-export function prepare({ signal }) {
+export function onload({ signal }) {
 	const article = document.querySelector('article')
 	const resize = new ResizeObserver(() => console.log(article.clientWidth))
 	resize.observe(article)
@@ -132,9 +134,50 @@ export function prepare({ signal }) {
 }
 ```
 
-Keep per-visit effects inside `prepare({ url, signal })`. Leaving the page aborts its signal and runs the returned disposer and any exported `cleanup({ url, signal })`. For async setup, pass the signal to fetch and check it before changing the DOM. A disposer returned after departure runs immediately. A module with only top-level effects requires a new document on departure.
+Both `onload` and the optional `onunload` receive `{ url, signal }` for the visit. When you leave, Methanol aborts the signal, calls `onunload` and runs any cleanup function returned by `onload`. For async work, pass the signal to `fetch` and check it before changing the DOM. A cleanup function returned after departure runs immediately.
+
+The original names `prepare` and `cleanup` still work. If you export both names for a hook, Methanol calls only the new one. A module with only top-level effects requires a new document on departure. Static builds load page scripts as ordinary modules.
 
 Site-wide scripts can listen on `document` for `methanol:prepare` before component hydration and `methanol:cleanup` before the outgoing DOM is removed. The prepare event carries `{ url, signal }` in `event.detail`. See the [theme guide](themes/README.md) for sharing a navigation tree.
+
+## Hosting and deployment
+
+Use `methanol build --navigation app --hosting netlify` to generate routing rules without uploading the site. The `hosting` option is off by default. Each preset uses a fixed set of rules regardless of the number of pages. Static and hybrid builds keep their full HTML pages.
+
+| `hosting` | Routing | Deployment tool |
+| --- | --- | --- |
+| `cloudflare-pages` | Pages automatically serves the root shell for unmatched paths. A top-level `404.html` disables this, so use `404.mdx` in app mode. | Wrangler |
+| `netlify` | App builds write an unforced fallback in `_redirects`. Existing files take priority. | Netlify CLI |
+| `vercel` | `vercel.json` enables clean URLs and adds a fallback for HTML requests in app mode. Deploy the output as the project root. | Vercel CLI |
+| `nginx` | Include `nginx.conf` in your server block. | rsync |
+| `caddy` | Import the generated `Caddyfile` in your site block. | rsync |
+| `apache` | Serve the generated `.htaccess` with `mod_rewrite` and `AllowOverride FileInfo`. Disable MultiViews. | rsync |
+
+The server snippets resolve real files first and check for a matching article before serving the shell. On hosts that return the shell for missing files, Methanol treats an HTML response to an article request as a missing page. The build stops if a generated rules file would overwrite your own.
+
+Set a default destination in your config or pass the corresponding CLI flags. Switching hosts on the command line ignores the configured destination.
+
+```js
+export default () => ({
+	navigation: 'app',
+	hosting: 'cloudflare-pages',
+	deploy: { project: 'my-docs', branch: 'preview' }
+})
+```
+
+```bash
+npx methanol deploy --dry-run
+npx methanol deploy --hosting netlify --project my-docs --dry-run
+npx methanol deploy --hosting caddy --target docs@example.org:/srv/docs/ --dry-run
+```
+
+`deploy` runs the production build and then invokes the installed deployment tool. `--dry-run` completes the build and prints the upload command without running it. Check the destination and sign in with your provider before removing that flag.
+
+- Cloudflare Pages uses `--project` and an optional `--branch`. Wrangler can publish to production if the selected or current branch is the project's production branch.
+- Netlify and Vercel use `--project`. Both create previews unless you pass `--prod`.
+- Self-hosted sites use `--target` or `deploy.target`. rsync leaves old files in place. When switching to app mode, use a clean destination so older HTML pages cannot shadow the shell. Install the Nginx and Caddy snippets separately. Apache's `.htaccess` travels with the site.
+
+Cloud uploads send the output directory as the site root. For a site mounted at `/docs/`, set `site.base` to `/docs/` and place the output under that path on your server.
 
 ## rEFui compiler
 

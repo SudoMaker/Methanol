@@ -1,6 +1,6 @@
 {
   "name": "methanol",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Static site generator powered by rEFui and MDX",
   "main": "./index.js",
   "type": "module",
@@ -37,7 +37,7 @@
     "@rsbuild/core": "^2.3.10",
     "@sindresorhus/fnv1a": "^4.0.0",
     "@stefanprobst/rehype-extract-toc": "^3.0.0",
-    "@swc/core": "^1.16.31",
+    "@swc/core": "^1.16.32",
     "@wooorm/starry-night": "^3.12.0",
     "chokidar": "^6.0.1",
     "entities": "^9.0.0",
