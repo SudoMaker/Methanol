@@ -327,12 +327,20 @@ details[open] > .sb-dir-header::after { transform: rotate(45deg); }
 .page-nav [rel=next] span::before { transform: rotate(-45deg); }
 .page-meta {
 	flex-wrap: wrap;
+	row-gap: .375rem;
 	margin-top: 2.5rem;
 	padding-top: 1rem;
 	font-size: .8rem;
 	color: var(--muted);
 }
-.page-meta span { margin-left: auto; }
+.page-credits {
+	display: flex;
+	flex: auto;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: .375rem 1rem;
+}
+.page-credits span:only-child { margin-inline-start: auto; }
 .page-meta a { font-weight: 600; }
 
 @media (max-width: 68rem) {

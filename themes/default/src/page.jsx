@@ -146,7 +146,10 @@ const PAGE_TEMPLATE = async ({ PageContent, ExtraHead, components, ctx, withBase
 										Updated {new Date(updated).toLocaleDateString('en', { dateStyle: 'medium', timeZone: 'UTC' })}
 									</time>
 								) : null}
-								<span>Powered by <a href="https://methanol.sudomaker.com/">Methanol</a></span>
+								<div class="page-credits">
+									{ctx.site.copyright ? <span data-pagefind-ignore="">{ctx.site.copyright}</span> : null}
+									<span>Powered by <a href="https://methanol.sudomaker.com/">Methanol</a></span>
+								</div>
 							</footer>
 						</main>
 						{hasToc ? (
