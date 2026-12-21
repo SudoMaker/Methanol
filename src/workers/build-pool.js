@@ -68,7 +68,7 @@ const startWorker = (workerData) => {
 }
 
 export const createBuildWorkers = (pagesContext, command = 'build') => {
-	const { pagesAll: pages, excludedRoutes, excludedDirs } = pagesContext
+	const { pagesAll: pages, excludedRoutes, excludedDirs, htmlByRoute } = pagesContext
 	const requested = state.WORKER_JOBS || Math.max(1, Math.round(Math.log(pages.length)))
 	const count = Math.min(requested, availableParallelism(), pages.length)
 	const workers = []
@@ -87,7 +87,7 @@ export const createBuildWorkers = (pagesContext, command = 'build') => {
 					writeConcurrency: Math.max(1, Math.floor(32 / count))
 				}))
 			}
-			await run('setPages', { pages, excludedRoutes, excludedDirs })
+			await run('setPages', { pages, excludedRoutes, excludedDirs, htmlByRoute })
 			const updates = await run('compile', {}, onProgress)
 			return updates.flat()
 		},

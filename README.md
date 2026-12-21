@@ -85,6 +85,24 @@ Use `default` for developer documentation. For a blog, choose `blog`, `folio`, `
 
 ## Documentation for agents
 
+Set `llms: true` in your config or run `methanol build --llms` to publish [llms.txt](https://llmstxt.org/) indexes and Markdown in static, hybrid or app mode. This is off by default. Use `--no-llms` to disable it for one build.
+
+Start at `/llms.txt` and follow links to section or language indexes such as `/guide/llms.txt` and `/zh/llms.txt`. A page at `/guide/install` has a Markdown copy at `/guide/install.md`. Directory pages use `index.md`. Links respect `site.base`. Themes using `ExtraHead` advertise the Markdown alternative and the nearest index in the page head. The app shell advertises the root index.
+
+Methanol keeps Markdown prose, links, tables and fenced code. For components in MDX it converts the HTML from the regular build to Markdown, including output from `.static.jsx`, `.static.tsx` and theme components. It waits for async components and uses the rendered children in their final order. No second render is needed for the export. Scripts, hydration data, hidden elements and form controls are skipped.
+
+If an example needs a browser, wrap it in `MarkdownFallback`. Readers still get the interactive example. The Markdown copy gets the `content` string in its place, with local links rewritten to the corresponding Markdown files.
+
+```mdx
+<MarkdownFallback content="Run `methanol dev` to preview the site. See [setup](setup.mdx).">
+  <PreviewDemo />
+</MarkdownFallback>
+```
+
+Use a string expression for multiline Markdown and an empty string to omit decorative content. Use inline Markdown for fallbacks inside a paragraph. Themes can use `components.MarkdownFallback` inside a component supplied to `PageContent`. A fallback only changes the exported text. The component still needs to support the normal site build.
+
+Standalone HTML, theme pages, drafts and explicitly hidden pages stay out of the export. Use `llms: false` in a page's frontmatter to omit it. On a section index this also omits the section's descendants. Review the exported text before publishing. These settings only affect the agent files.
+
 ### Check links and source files
 
 ```bash

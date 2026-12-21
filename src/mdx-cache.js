@@ -56,7 +56,7 @@ const canPersist = () =>
 	state.USER_THEME?.mdx == null &&
 	state.STARRY_NIGHT_OPTIONS == null
 
-const createCacheRecord = ({ content, path, frontmatter }) => {
+const createCacheRecord = ({ content, path, frontmatter, markdown }) => {
 	const development = state.CURRENT_MODE !== 'production'
 	const key = hash(
 		JSON.stringify({
@@ -66,6 +66,7 @@ const createCacheRecord = ({ content, path, frontmatter }) => {
 			path: resolve(path),
 			content,
 			frontmatter,
+			markdown: Boolean(markdown),
 			gfm: state.GFM_ENABLED,
 			starryNight: state.STARRY_NIGHT_ENABLED,
 			roots: [state.PAGES_DIR, state.THEME_PAGES_DIR]

@@ -147,6 +147,7 @@ export async function writeAppShell({ site }, { commonScripts, commonLinks }, re
 			c('meta', { charset: 'UTF-8' }),
 			c('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }),
 			c('title', null, site.name),
+			state.LLMS_ENABLED && c('link', { rel: 'describedby', href: withBase('/llms.txt') }),
 			c('meta', { name: 'methanol-navigation', content: 'app', 'data-base': base }),
 			site.pwa.enabled && c('link', { rel: 'manifest', href: site.pwa.manifestHref }),
 			...commonLinks.map(attrs => c('link', attrs)),

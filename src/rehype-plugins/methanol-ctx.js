@@ -18,7 +18,8 @@
  * under the License.
  */
 
-import { extname } from 'path'
+import { name as isIdentifierName } from 'estree-util-is-identifier-name'
+import { SKIP, visit } from 'unist-util-visit'
 
 function createConst(name, init) {
 	return {
@@ -67,9 +68,27 @@ const ctxFrontmatter = {
 	}
 }
 
-export function methanolCtx() {
-	return (tree, file) => {
-		// const filePath = file?.path || ''
+export function methanolCtx({ markdown } = {}) {
+	return tree => {
+		if (markdown) {
+			// Match the component's original MDX node by source offset. Only
+			// capture the outer component: its output already includes children
+			// in the order (and number of times) it actually displayed them.
+			visit(tree, ['mdxJsxFlowElement', 'mdxJsxTextElement'], (node, index, parent) => {
+				const offset = node.position?.start.offset
+				if (node.name === 'Head') return SKIP
+				if (offset == null || !node.name) return
+				// MDX member expressions are components even for lowercase objects.
+				if (!node.name.includes('.') && (!isIdentifierName(node.name) || /^[a-z]/.test(node.name))) return
+				parent.children[index] = {
+					type: node.type,
+					name: 'ctx.captureMarkdown',
+					attributes: [{ type: 'mdxJsxAttribute', name: 'offset', value: String(offset) }],
+					children: [node]
+				}
+				return SKIP
+			})
+		}
 
 		tree.children.unshift({
 			type: 'mdxjsEsm',

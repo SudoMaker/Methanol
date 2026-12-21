@@ -375,6 +375,7 @@ export const applyConfig = async (config, mode) => {
 		throw new Error('navigation must be "static", "hybrid" or "app"')
 	}
 	state.NAVIGATION = navigation
+	state.LLMS_ENABLED = cli.argv.llms ?? (config.llms === true)
 	state.HOSTING = cli.argv.hosting ?? config.hosting ?? null
 	if (state.HOSTING !== null && !hostingTargets.includes(state.HOSTING)) {
 		throw new Error(`hosting must be one of ${hostingTargets.join(', ')}`)

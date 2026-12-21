@@ -165,6 +165,7 @@ const withCommonOptions = (y) =>
 		})
 
 const withBuildOptions = y => withCommonOptions(y)
+	.option('llms', { type: 'boolean', describe: 'Publish llms.txt indexes and Markdown copies of visible pages' })
 	.option('hosting', {
 		describe: 'Generate routing rules for the deployment host',
 		choices: hostingTargets,
@@ -276,6 +277,7 @@ export const state = {
 	USER_RSBUILD_CONFIG: null,
 	REFUI_COMPILER_MODE: 'template',
 	NAVIGATION: 'static',
+	LLMS_ENABLED: false,
 	HOSTING: null,
 	USER_MDX_CONFIG: null,
 	USER_ASSETS_DIR: null,

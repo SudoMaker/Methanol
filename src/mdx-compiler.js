@@ -85,7 +85,7 @@ export const compileMdxSource = async (page, inspect) => {
 		: resolveStarryNightConfig(frontmatter.starryNight)
 	if (inspect) rehypePlugins.push(() => inspect)
 	else if (highlighting.enabled) rehypePlugins.push([highlightCode, highlighting.options])
-	rehypePlugins.push(linkResolve, methanolCtx)
+	rehypePlugins.push(linkResolve, [methanolCtx, { markdown: page.markdown }])
 	const options = {
 		outputFormat: 'function-body',
 		jsxRuntime: 'automatic',

@@ -33,6 +33,7 @@ await applyConfig(await loadUserConfig(mode, cli.CLI_CONFIG_PATH), mode)
 await resolveUserRsbuildConfig(command)
 const registry = await registerSiteComponents()
 const components = { ...registry.themeComponents, ...registry.components }
+const agentDocs = state.LLMS_ENABLED && await import('../agent-docs.js')
 const compiled = new Map()
 const staged = []
 let pagesContext
@@ -58,12 +59,15 @@ const render = async ({ htmlStageDir, feedPaths }) => {
 		const pageMeta = pagesContext.pagesAll[id]
 		try {
 			const artifact = compiled.get(id)
-			const html = await renderHtml(artifact, components)
+			const capture = pageMeta.markdown && agentDocs.createMarkdownCapture()
+			const html = await renderHtml(artifact, components, capture)
 			if (htmlStageDir) {
+				const rendered = capture?.finish()
 				const feedContent = feedPaths.has(pageMeta.path) ? await renderPageContent(artifact, components) : null
 				const entry = state.NAVIGATION === 'app'
 					? await prepareArticle(html, pageMeta.routePath)
 					: await stageHtml(html, pageMeta.routePath, htmlStageDir)
+				entry.rendered = rendered
 				staged.push(entry)
 				parentPort.postMessage({ stage: 'render', type: 'result', id, scan: entry.scan, feedContent })
 			} else {
@@ -96,13 +100,18 @@ parentPort.on('message', async message => {
 		case 'render':
 			await render(message)
 			break
-		case 'rewrite':
+		case 'rewrite': {
 			await mapConcurrent(staged, writeConcurrency, async entry => {
 				await writeHtmlEntry(entry, message.resources, pagesContext.fragments)
+				if (agentDocs) {
+					const page = pagesContext.pagesByRoute.get(entry.routePath)
+					if (page.markdown) await agentDocs.writeMarkdown(page, pagesContext, entry.rendered)
+				}
 				parentPort.postMessage({ stage, type: 'progress' })
 			})
 			updates = pagesContext.fragments
 			break
+		}
 		default:
 			throw new Error(`Unknown build stage ${stage}`)
 	}

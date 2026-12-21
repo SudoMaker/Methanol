@@ -185,8 +185,12 @@ const serializePage = async (content, app) => {
 	return app ? app.split(root) : HTMLRenderer.serialize(root)
 }
 
-export const renderHtml = async ({ ctx, mdxComponent }, components) => {
+const passThrough = (_, ...children) => children
+
+export const renderHtml = async ({ ctx, mdxComponent }, components, capture) => {
 	resetReframeRenderCount()
+	if (ctx.page.markdown) ctx.captureMarkdown = capture?.record ?? passThrough
+	components = { MarkdownFallback: capture?.MarkdownFallback ?? passThrough, ...components }
 
 	const [Head, Outlet] = createPortal()
 	const ExtraHead = () => {
@@ -195,6 +199,10 @@ export const renderHtml = async ({ ctx, mdxComponent }, components) => {
 			...resolveUserHeadAssets(),
 			...resolvePageHeadAssets(ctx.page),
 			...resolveSiteHeadAssets(ctx),
+			...(ctx.page.markdown ? [
+				HTMLRenderer.c('link', { rel: 'alternate', type: 'text/markdown', href: ctx.page.markdown }),
+				HTMLRenderer.c('link', { rel: 'describedby', href: ctx.page.llmsIndex })
+			] : []),
 			Outlet(),
 			state.NAVIGATION === 'static' ? RWND_FALLBACK : HTMLRenderer.c('meta', {
 				name: 'methanol-navigation',
@@ -231,12 +239,15 @@ export const renderHtml = async ({ ctx, mdxComponent }, components) => {
 	}), app)
 }
 
-export const renderPageContent = async ({ mdxComponent }, components) => {
+export const renderPageContent = async ({ ctx, mdxComponent }, components) => {
 	const prevHydration = getReframeHydrationEnabled()
 	const prevThemeHydration = state.THEME_ENV?.getHydrationEnabled?.()
 	setReframeHydrationEnabled(false)
 	state.THEME_ENV?.setHydrationEnabled?.(false)
-	const PageContent = () => mdxComponent({ components })
+	if (ctx?.page.markdown) ctx.captureMarkdown = passThrough
+	// Feeds have no document head or Markdown sidecar.
+	const Head = () => null
+	const PageContent = () => mdxComponent({ components: { MarkdownFallback: passThrough, ...components, Head, head: Head } })
 
 	try {
 		return await serializePage(PageContent)

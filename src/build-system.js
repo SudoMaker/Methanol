@@ -44,6 +44,8 @@ export const buildSite = async (runHooks, project) => {
 	const pagesContext = await buildPagesContext()
 	state.PAGES_CONTEXT = pagesContext
 	const rules = state.HOSTING && hostingRules(pagesContext.site, project)
+	const agentDocs = state.LLMS_ENABLED && await import('./agent-docs.js')
+	if (agentDocs) agentDocs.selectMarkdownPages(pagesContext)
 	const { pagesAll: pages, htmlByRoute } = pagesContext
 	const app = state.NAVIGATION === 'app'
 	if (app && htmlByRoute.has('/')) throw new Error('App mode reserves index.html for the shell. Use an MDX or Markdown homepage.')
@@ -117,6 +119,7 @@ export const buildSite = async (runHooks, project) => {
 	}
 
 	await stage('Finalizing build', () => runHooks('finalize', pagesContext))
+	if (agentDocs) await agentDocs.writeIndexes(pagesContext)
 	if (state.PAGEFIND_ENABLED) await runPagefind(pagesContext)
 	if (state.RSS_ENABLED) await generateRssFeed(pagesContext, rssContent)
 	if (state.PWA_ENABLED) {
