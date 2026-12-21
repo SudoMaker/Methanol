@@ -1,5 +1,11 @@
 # Methanol release notes
 
+## 0.2.3
+
+- Run Methanol from the repository root when `docs/` contains its own Methanol config and `pages/`. Commands resolve paths from `docs/` in this layout. A root config, root `pages/`, explicit input directory or `--config` takes precedence.
+- Fixed `ELOOP` errors when a linked dependency points back to the repository. Page and development asset scans skip `node_modules` and stop at circular links. Separate links to the same content keep their own routes.
+- Removed `fast-glob`. Public asset staging, route discovery and offline caching share the same directory walker. Linked assets keep their published URLs, and negative precache patterns take precedence regardless of order.
+
 ## 0.2.2
 
 - `methanol deploy` now stops before building or uploading if you pass an invalid dry-run value, negate the flag, or put arguments after `--`. In 0.2.1, inputs such as `--dry-run=1` and `-- --dry-run` could trigger an upload. Use `methanol deploy --dry-run` to preview a deployment.

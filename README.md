@@ -35,6 +35,10 @@ dist/         # build output
 
 Methanol keeps generated working files and its compiled MDX cache under `{pagesDir}/.methanol/`. The directory is safe to delete and should not be committed.
 
+You can run Methanol from a repository root that contains a separate docs site. If the root has neither a Methanol config nor `pages/`, and `docs/` contains both, Methanol runs from `docs/`. This includes loading its config and resolving relative paths there. An explicit input directory or `--config` takes precedence. A plain `docs/` directory still works as a fallback for `pages/`.
+
+Page discovery skips `node_modules` and stops at circular symbolic links. Separate links to the same content keep their own routes.
+
 ## Configuration
 
 Create `methanol.config.{js,mjs,cjs,ts,jsx,tsx,mts,cts}` and export a function:
@@ -116,6 +120,8 @@ Set `data-prefetch="false"` on a link to wait for activation or `data-methanol-r
 
 Offline caching is independent. With `pwa: true`, both in-place modes install the site entry, fallback pages and shared assets, then cache other documents on demand. Readers can revisit cached articles offline. A static PWA keeps its existing precache policy.
 
+Precache patterns match paths relative to the output directory. To select HTML outside `drafts/`, set `pwa.precache.include` to `['**/*.html', '!drafts/**']`. Negative patterns and `pwa.precache.exclude` take precedence over positive matches in any order. Linked assets use their published paths.
+
 App mode registers the service worker once the first article is in the DOM. By default the install manifest carries 32 group hashes for on-demand articles. The URL determines the group. New visits fetch the article directly. When a cached article's group changes, the worker reads that group's file from `assets/revisions/` and checks the cached bytes locally. It downloads the article only if the content changed. Deploy the revision files alongside the articles.
 
 Offline readers can keep using cached content until the worker can check the update. A tab checks its cache again after a worker replacement or reconnection. If a precache limit or exclusion selects only some articles, the manifest lists them individually to enforce that selection.
@@ -173,7 +179,7 @@ npx methanol deploy --hosting caddy --target docs@example.org:/srv/docs/ --dry-r
 
 `deploy` runs the production build and then invokes the installed deployment tool. Use `--dry-run` without a value to build the site and print the upload command. Check the destination, then omit the flag to upload.
 
-If you use 0.2.1, [upgrade to 0.2.2](CHANGELOG.md) before deploying. In 0.2.1, passing `--dry-run=1` or placing the flag after `--` can start a real upload.
+If you use 0.2.1, [upgrade to 0.2.2 or later](CHANGELOG.md) before deploying. In 0.2.1, passing `--dry-run=1` or placing the flag after `--` can start a real upload.
 
 Build hooks run even on a dry run. Check `isBuild` to handle both `build` and `deploy`, or `isDeploy` to handle only `deploy`.
 
