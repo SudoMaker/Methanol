@@ -41,10 +41,13 @@ export function createPageLifecycle(hydrate, pageScripts) {
 		if (!script || signal.aborted) return
 		const hooks = await pageScripts[script]()
 		if (signal.aborted) return
+		const onload = hooks.onload ?? hooks.prepare
+		const onunload = hooks.onunload ?? hooks.cleanup
 		// Older sidecars with only module-level effects need document teardown.
-		managed = typeof hooks.prepare === 'function' || typeof hooks.cleanup === 'function'
-		if (hooks.cleanup) signal.addEventListener('abort', () => hooks.cleanup(context), { once: true })
-		const dispose = await hooks.prepare?.(context)
+		managed = typeof onload === 'function' || typeof onunload === 'function'
+		if (typeof onunload === 'function') signal.addEventListener('abort', () => onunload(context), { once: true })
+		if (typeof onload !== 'function') return
+		const dispose = await onload(context)
 		if (typeof dispose === 'function') {
 			if (signal.aborted) dispose()
 			else signal.addEventListener('abort', () => dispose(), { once: true })
