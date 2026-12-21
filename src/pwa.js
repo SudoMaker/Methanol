@@ -18,14 +18,12 @@
  * under the License.
  */
 
-import { hashMd5, mapConcurrent } from './files.js'
+import { hashMd5, mapConcurrent, walkFiles } from './files.js'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'fs'
 import { mkdir, readFile, writeFile } from 'fs/promises'
 import { resolve } from 'path'
-import fg from 'fast-glob'
 import picomatch from 'picomatch'
-import { normalizePath } from './path-utils.js'
 import { htmlFileForRoute } from './base.js'
 import { state } from './state.js'
 import { resolveBasePrefix } from './config.js'
@@ -188,6 +186,41 @@ export const writeWebManifest = async ({ distDir, options }) => {
 	return outPath
 }
 
+export const collectPrecacheFiles = async (distDir, include, exclude) => {
+	// Picomatch ORs arrays. A negative include must veto every positive
+	// match, regardless of order. A leading !(...) is an extglob instead.
+	const positive = []
+	const excludedFiles = []
+	const excludedTrees = []
+	for (const [patterns, excluding] of [[include, false], [exclude, true]]) {
+		for (const pattern of patterns) {
+			const { negated, prefix, tokens } = picomatch.scan(pattern, { tokens: true })
+			const negative = negated && prefix.startsWith('!')
+			if (!excluding && !negative) {
+				positive.push(pattern)
+				continue
+			}
+			// A literal directory name or trailing ** excludes its subtree.
+			// assets/* must still allow deeper files under assets/icons/.
+			const last = tokens.at(-1)
+			const exclusions = !last.isGlob || last.value === '**' ? excludedTrees : excludedFiles
+			exclusions.push(negative ? pattern.slice(1) : pattern)
+		}
+	}
+	if (!positive.length) return []
+	const matches = picomatch(positive, { nonegate: true })
+	const excluded = picomatch(excludedFiles, { dot: true })
+	const prune = picomatch(excludedTrees, { dot: true })
+	const files = []
+	await walkFiles(distDir, {
+		ignore: ({ relativePath }) => prune(relativePath),
+		onFile({ relativePath }) {
+			if (matches(relativePath) && !excluded(relativePath)) files.push(relativePath)
+		}
+	})
+	return files.sort()
+}
+
 export const buildPrecacheManifest = async ({ distDir, options }) => {
 	if (!options) return null
 	const precache = resolvePrecacheOptions(options.precache)
@@ -199,27 +232,19 @@ export const buildPrecacheManifest = async ({ distDir, options }) => {
 		for (const page of ENTRY_PAGES) entryFiles.add(page + '.bin')
 	}
 	const include = inPlace ? [...precache.include, 'assets/navigation/*.{txt,json}', '**/*.html.bin'] : precache.include
-	const files = (await fg(include, {
-		cwd: distDir,
-		onlyFiles: true,
-		dot: false,
-		ignore: precache.exclude
-	})).filter((file) => {
-		const normalized = normalizePath(file)
-		return normalized !== 'precache-manifest.json' && normalized !== 'sw.js' &&
-			!(state.NAVIGATION === 'app' && normalized.startsWith('assets/revisions/'))
-	})
-	const entries = (await mapConcurrent(files.sort(), 32, async (file) => {
-		const normalized = normalizePath(file)
+	const exclude = [...precache.exclude, 'precache-manifest.json', 'sw.js']
+	if (state.NAVIGATION === 'app') exclude.push('assets/revisions/**')
+	const files = await collectPrecacheFiles(distDir, include, exclude)
+	const entries = (await mapConcurrent(files, 32, async (file) => {
 		const fsPath = resolve(distDir, file)
 		if (!existsSync(fsPath)) return null
 		const content = await readFile(fsPath)
-		const url = joinBase(basePrefix, `/${normalized}`)
-		const priority = resolvePriority(normalized, buckets)
-		const lazy = inPlace && !entryFiles.has(normalized) &&
-			(normalized.endsWith('.html') || normalized.endsWith('.html.bin'))
+		const url = joinBase(basePrefix, `/${file}`)
+		const priority = resolvePriority(file, buckets)
+		const lazy = inPlace && !entryFiles.has(file) &&
+			(file.endsWith('.html') || file.endsWith('.html.bin'))
 		// The worker can compare a cached response with this digest using Web Crypto.
-		const revision = state.NAVIGATION === 'app' && lazy && normalized.endsWith('.html.bin')
+		const revision = state.NAVIGATION === 'app' && lazy && file.endsWith('.html.bin')
 			? createHash('sha256').update(content).digest('base64')
 			: hashMd5(content)
 		return { url, revision, priority, lazy }

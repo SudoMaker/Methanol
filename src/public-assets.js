@@ -18,11 +18,12 @@
  * under the License.
  */
 
-import { readdir, stat, lstat, copyFile, mkdir, symlink, rm, link } from 'fs/promises'
+import { stat, lstat, copyFile, mkdir, symlink, rm, link } from 'fs/promises'
 import { existsSync } from 'fs'
 import { resolve, dirname, parse } from 'path'
 
 import { state } from './state.js'
+import { walkFiles } from './files.js'
 
 const ensureDir = async (dir) => {
 	await mkdir(dir, { recursive: true })
@@ -66,27 +67,15 @@ const ensureTargetDir = async (targetDir) => {
 
 const processDir = async (sourceDir, targetDir) => {
 	if (!existsSync(sourceDir)) return
-	await ensureTargetDir(targetDir)
-	const entries = await readdir(sourceDir, { withFileTypes: true })
-	for (const entry of entries) {
-		const name = entry.name
-		if (name.startsWith('.')) continue
-		const sourcePath = resolve(sourceDir, name)
-		const targetPath = resolve(targetDir, name)
-
-		const isDirectory = entry.isDirectory() || (
-			entry.isSymbolicLink() && (await stat(sourcePath)).isDirectory()
-		)
-		if (isDirectory) {
-			await processDir(sourcePath, targetPath)
-		} else {
-			await linkOrCopyFile(sourcePath, targetPath)
-		}
-	}
+	await walkFiles(sourceDir, {
+		ignore: ({ name }) => name.startsWith('.'),
+		onDirectory: dir => ensureTargetDir(resolve(targetDir, dir)),
+		onFile: ({ path, relativePath }) => linkOrCopyFile(path, resolve(targetDir, relativePath))
+	})
 }
 
 const restoreThemeAsset = async (themePath, targetPath) => {
-	const info = await lstat(themePath)
+	const info = await stat(themePath)
 	if (info.isDirectory()) {
 		await processDir(themePath, targetPath)
 		return 'restored theme assets'
@@ -128,7 +117,7 @@ export const updateAsset = async ({ type, themeDir, userDir, targetDir, relPath 
 
 	const sourcePath = userDir ? resolve(userDir, relPath) : null
 	if (!sourcePath || !existsSync(sourcePath)) return null
-	const info = await lstat(sourcePath)
+	const info = await stat(sourcePath)
 	if (info.isDirectory()) {
 		await ensureTargetDir(targetPath)
 		return 'updated directory'
