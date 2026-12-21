@@ -152,6 +152,7 @@ Use `methanol build --navigation app --hosting netlify` to generate routing rule
 
 | `hosting` | Routing | Deployment tool |
 | --- | --- | --- |
+| `cloudflare-workers` | Workers Static Assets serves clean URLs under `site.base`. App mode falls back to the shell. Static and hybrid sites use 404 pages. | Cloudflare CLI (`cf`) |
 | `cloudflare-pages` | Pages automatically serves the root shell for unmatched paths. A top-level `404.html` disables this, so use `404.mdx` in app mode. | Wrangler |
 | `netlify` | App builds write an unforced fallback in `_redirects`. Existing files take priority. | Netlify CLI |
 | `vercel` | `vercel.json` enables clean URLs and adds a fallback for HTML requests in app mode. Deploy the output as the project root. | Vercel CLI |
@@ -173,6 +174,7 @@ export default () => ({
 
 ```bash
 npx methanol deploy --dry-run
+npx methanol deploy --hosting cloudflare-workers --project my-docs --preview-name review --dry-run
 npx methanol deploy --hosting netlify --project my-docs --dry-run
 npx methanol deploy --hosting caddy --target docs@example.org:/srv/docs/ --dry-run
 ```
@@ -183,11 +185,14 @@ If you use 0.2.1, [upgrade to 0.2.2 or later](CHANGELOG.md) before deploying. In
 
 Build hooks run even on a dry run. Check `isBuild` to handle both `build` and `deploy`, or `isDeploy` to handle only `deploy`.
 
+- Cloudflare Workers uses [`cf` directory deployments](https://developers.cloudflare.com/cf/projects/#deploy-a-static-assets-directory). Run `cf auth login` before uploading. The default is `cf previews deploy` with the CI or Git branch as the preview name. Pass `--preview-name` for a custom name or when there is no branch. Use `--prod` to publish with `cf deploy`.
 - Cloudflare Pages uses `--project` and an optional `--branch`. Wrangler can publish to production if the selected or current branch is the project's production branch.
 - Netlify and Vercel use `--project`. Both create previews unless you pass `--prod`.
 - Self-hosted sites use `--target` or `deploy.target`. rsync leaves old files in place. When switching to app mode, use a clean destination so older HTML pages cannot shadow the shell. Install the Nginx and Caddy snippets separately. Apache's `.htaccess` travels with the site.
 
-Cloud uploads send the output directory as the site root. For a site mounted at `/docs/`, set `site.base` to `/docs/` and place the output under that path on your server.
+For Workers, choose a name dedicated to this static site. Both `build` and `deploy` take the Worker name from `--project` or `deploy.project`. Methanol writes `cloudflare.config.ts` under `{pagesDir}/.methanol/cloudflare-workers/` and runs `cf` there with the finished output directory. Your project's own Cloudflare config stays untouched and its settings do not apply. For a Worker with server code or custom bindings, use your own deployment pipeline.
+
+For a site mounted at `/docs/`, set `site.base` to `/docs/`. Workers uses `assets.basePath` to mount the files automatically. Other hosts need the output placed under that path.
 
 ## rEFui compiler
 

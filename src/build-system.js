@@ -34,15 +34,16 @@ import { runRsbuildBuild } from './bundle.js'
 import { runPagefind } from './pagefind.js'
 import { generateRssFeed, selectFeedPages } from './feed.js'
 import { buildPrecacheManifest, patchServiceWorker, writeWebManifest } from './pwa.js'
-import { writeHostingRules } from './hosting.js'
+import { hostingRules, writeHostingRules } from './hosting.js'
 
-export const buildSite = async (runHooks) => {
+export const buildSite = async (runHooks, project) => {
 	const logger = createStageLogger(!cli.CLI_VERBOSE)
 	const userConfig = await resolveUserRsbuildConfig('build')
 	await registerSiteComponents()
 	await preparePublicAssets()
 	const pagesContext = await buildPagesContext()
 	state.PAGES_CONTEXT = pagesContext
+	const rules = state.HOSTING && hostingRules(pagesContext.site, project)
 	const { pagesAll: pages, htmlByRoute } = pagesContext
 	const app = state.NAVIGATION === 'app'
 	if (app && htmlByRoute.has('/')) throw new Error('App mode reserves index.html for the shell. Use an MDX or Markdown homepage.')
@@ -126,7 +127,7 @@ export const buildSite = async (runHooks) => {
 			await patchServiceWorker({ distDir: state.DIST_DIR, manifestHash: precache.manifestHash })
 		}
 	}
-	if (state.HOSTING) await writeHostingRules(pagesContext.site, state.USER_ASSETS_DIR)
+	if (state.HOSTING) await writeHostingRules(pagesContext.site, state.USER_ASSETS_DIR, rules)
 	await runHooks('postBuild', pagesContext)
-	return pages.length + htmlByRoute.size
+	return { totalPages: pages.length + htmlByRoute.size, deployDir: rules?.deployDir }
 }

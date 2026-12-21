@@ -24,7 +24,7 @@ import yargs from 'yargs/yargs'
 import { hideBin } from 'yargs/helpers'
 import pkg from '../package.json' with { type: 'json' }
 
-export const hostingTargets = ['cloudflare-pages', 'netlify', 'vercel', 'nginx', 'caddy', 'apache']
+export const hostingTargets = ['cloudflare-pages', 'cloudflare-workers', 'netlify', 'vercel', 'nginx', 'caddy', 'apache']
 
 const withCommonOptions = (y) =>
 	y
@@ -170,6 +170,7 @@ const withBuildOptions = y => withCommonOptions(y)
 		choices: hostingTargets,
 		requiresArg: true
 	})
+	.option('project', { type: 'string', requiresArg: true, describe: 'Worker name or Cloudflare Pages, Netlify or Vercel project' })
 
 const parser = yargs(hideBin(process.argv))
 	.scriptName('methanol')
@@ -181,9 +182,9 @@ const parser = yargs(hideBin(process.argv))
 	.command('build [input] [output]', 'Build the static site', withBuildOptions)
 	.command('deploy [input] [output]', 'Build and deploy the site', y => withBuildOptions(y)
 		.parserConfiguration({ 'camel-case-expansion': false, 'populate--': true })
-		.option('project', { type: 'string', requiresArg: true, describe: 'Cloudflare Pages, Netlify or Vercel project' })
 		.option('branch', { type: 'string', requiresArg: true, describe: 'Cloudflare Pages deployment branch' })
-		.option('prod', { type: 'boolean', describe: 'Publish to production on Netlify or Vercel' })
+		.option('preview-name', { type: 'string', requiresArg: true, describe: 'Cloudflare Workers preview name (defaults to the CI or Git branch)' })
+		.option('prod', { type: 'boolean', describe: 'Publish to production on Cloudflare Workers, Netlify or Vercel' })
 		.option('target', { type: 'string', requiresArg: true, describe: 'Rsync destination for a self-hosted server' })
 		.option('dry-run', { type: 'boolean', describe: 'Build and show the deployment command without uploading' })
 		.check(args => {

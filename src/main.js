@@ -91,7 +91,7 @@ const main = async () => {
 	if (isDev || isBuild) await runHooks('preBuild')
 	if (isDev) return runRsbuildDev()
 	if (isBuild) {
-		const totalPages = await buildSite(runHooks)
+		const { totalPages, deployDir } = await buildSite(runHooks, cli.argv.project ?? defaults?.project)
 		const endTime = performance.now()
 		const duration = endTime - startTime
 		const timeString = duration > 1000 ? `${(duration / 1000).toFixed(2)}s` : `${Math.round(duration)}ms`
@@ -100,7 +100,7 @@ const main = async () => {
 		logger.success(
 			`Build complete! Processed ${style.bold(totalPages)} ${pageLabel} in ${style.bold(timeString)}.`
 		)
-		if (deployment) runDeployment(deployment, cli.argv['dry-run'])
+		if (deployment) runDeployment(deployment, cli.argv['dry-run'], deployDir)
 		return
 	}
 	cli.showHelp()

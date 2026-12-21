@@ -19,12 +19,14 @@
  */
 
 import { existsSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { normalizeBasePrefix } from './base.js'
+import { containsPath } from './files.js'
 import { serverConfig } from './hosting-servers.js'
 import { logger } from './logger.js'
 
-export function hostingRules({ hosting, base, navigation }) {
+export function hostingRules({ hosting, base, navigation, pagesDir, distDir }, project) {
 	const app = navigation === 'app'
 	// The generator interpolates the normalized base as a literal token in
 	// several config languages. Do not allow host directives or wildcards.
@@ -36,6 +38,30 @@ export function hostingRules({ hosting, base, navigation }) {
 		// Pages already falls back to index.html. A wildcard in _redirects
 		// would take priority over existing files, including the articles.
 		return null
+	case 'cloudflare-workers': {
+		if (typeof project !== 'string' || !project.trim() || project.startsWith('-')) {
+			throw new Error('Specify the Worker name with --project or deploy.project.')
+		}
+		// cf reads the nearest cloudflare.config.ts and writes .cloudflare/ in
+		// its working directory. Keep both separate from the site and the upload.
+		const deployDir = join(pagesDir, '.methanol/cloudflare-workers')
+		if (containsPath(distDir, deployDir) || containsPath(deployDir, distDir)) {
+			throw new Error('The output directory must be separate from the Cloudflare Workers working directory.')
+		}
+		const worker = {
+			name: project,
+			compatibilityDate: '2026-12-01',
+			assets: {
+				htmlHandling: 'auto-trailing-slash',
+				notFoundHandling: app ? 'single-page-application' : '404-page',
+				basePath: normalizeBasePrefix(base) || undefined
+			}
+		}
+		return {
+			name: 'cloudflare.config.ts', deployDir, project,
+			content: `export default ${JSON.stringify({ worker }, null, 2)}\n`
+		}
+	}
 	case 'netlify':
 		return app ? { name: '_redirects', content: `${base}* ${base}index.html 200\n` } : null
 	case 'vercel': {
@@ -54,8 +80,7 @@ export function hostingRules({ hosting, base, navigation }) {
 	}
 }
 
-export async function writeHostingRules(site, publicDir) {
-	const file = hostingRules(site)
+export async function writeHostingRules(site, publicDir, file) {
 	if (!file) {
 		if (site.hosting === 'cloudflare-pages' && site.navigation === 'app') {
 			if (existsSync(join(site.distDir, '404.html'))) {
@@ -69,7 +94,13 @@ export async function writeHostingRules(site, publicDir) {
 	if (publicDir && existsSync(join(publicDir, file.name))) {
 		throw new Error(`Found public/${file.name}. Remove the hosting preset to keep your own rules.`)
 	}
-	const path = join(site.distDir, file.name)
+	const path = join(file.deployDir ?? site.distDir, file.name)
+	if (file.deployDir) {
+		await mkdir(file.deployDir, { recursive: true })
+		await writeFile(path, file.content)
+		logger.success(`Wrote configuration for Worker ${file.project} to ${path}`)
+		return
+	}
 	await writeFile(path, file.content, { flag: 'wx' })
 	logger.success(`Wrote hosting rules to ${path}`)
 }

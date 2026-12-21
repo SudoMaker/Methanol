@@ -1,5 +1,9 @@
 # Methanol release notes
 
+## Unreleased
+
+- Added `cloudflare-workers` for Workers Static Assets. Methanol uses `cf` for previews and `--prod` for production. Existing `cloudflare-pages` projects continue to use Wrangler.
+
 ## 0.2.3
 
 - Run Methanol from the repository root when `docs/` contains its own Methanol config and `pages/`. Commands resolve paths from `docs/` in this layout. A root config, root `pages/`, explicit input directory or `--config` takes precedence.
