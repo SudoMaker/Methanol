@@ -2,7 +2,7 @@
 
 Methanol builds documentation sites and blogs from Markdown, MDX and rEFui components.
 
-Read the [0.2.0 upgrade notes](CHANGELOG.md) or visit [Methanol Docs](https://methanol.sudomaker.com/) for examples.
+Read the [release notes and upgrade guide](CHANGELOG.md) or visit [Methanol Docs](https://methanol.sudomaker.com/) for examples.
 
 ## Quick start
 
@@ -171,7 +171,9 @@ npx methanol deploy --hosting netlify --project my-docs --dry-run
 npx methanol deploy --hosting caddy --target docs@example.org:/srv/docs/ --dry-run
 ```
 
-`deploy` runs the production build and then invokes the installed deployment tool. `--dry-run` completes the build and prints the upload command without running it. Check the destination and sign in with your provider before removing that flag.
+`deploy` runs the production build and then invokes the installed deployment tool. `--dry-run` completes the build and prints the upload command without running it. In 0.2.1, passing `--dry-run=1` or placing the flag after `--` can start a real upload.
+
+Build hooks run even on a dry run. Check `isBuild` to handle both `build` and `deploy`, or `isDeploy` to handle only `deploy`.
 
 - Cloudflare Pages uses `--project` and an optional `--branch`. Wrangler can publish to production if the selected or current branch is the project's production branch.
 - Netlify and Vercel use `--project`. Both create previews unless you pass `--prod`.

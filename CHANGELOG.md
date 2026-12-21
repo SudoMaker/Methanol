@@ -1,11 +1,19 @@
 # Methanol release notes
 
-## Unreleased
+## 0.2.1
 
-- Generate fallback rules with `--hosting` and use [`methanol deploy`](README.md#hosting-and-deployment) to build and upload a site. Check the destination first with `--dry-run`.
+### Upgrading from 0.2.0
+
+Existing sites can keep their navigation settings and page scripts. Hosting presets are opt-in.
+
+**Deployment warning for 0.2.1.** Use `methanol deploy --dry-run` to preview an upload. Passing `--dry-run=1` or placing the flag after `--` can start a real upload.
+
+- Choose a [hosting preset](README.md#hosting-and-deployment) for Cloudflare Pages, Netlify, Vercel, Nginx, Caddy or Apache. App builds use a fixed set of fallback rules regardless of site size.
+- [`methanol deploy`](README.md#hosting-and-deployment) builds the site and runs the provider CLI or rsync. Build hooks can check `isBuild` for both `build` and `deploy`. A dry run still runs build hooks.
 - Hybrid and app navigation leave standalone HTML links to the browser. Markdown links and app search results preserve the file URL.
 - The service worker respects clean URL redirects and preserves deep links when it needs a fresh copy of the app shell.
 - [Page scripts](README.md#page-scripts) can export `onload` and `onunload`. Existing `prepare` and `cleanup` exports keep working.
+- Set [`site.copyright`](themes/default/README.md) to display a plain-text notice in the default theme’s footer.
 
 ## 0.2.0
 
