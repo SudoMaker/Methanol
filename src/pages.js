@@ -19,16 +19,16 @@
  */
 
 import matter from 'gray-matter'
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
-import { resolve, join, relative, posix } from 'node:path'
+import { resolve, relative, posix } from 'node:path'
 import { availableParallelism } from 'node:os'
 import { state } from './state.js'
 import { withBase } from './config.js'
 import { createPagesContextFromPages } from './page-context.js'
 import { htmlFileForRoute, isIgnoredEntry, isPageFile, routeFromRelativePath } from './routes.js'
 import { normalizePath } from './path-utils.js'
-import { mapConcurrent } from './files.js'
+import { mapConcurrent, walkFiles } from './files.js'
 
 const PAGE_IO_CONCURRENCY = Math.min(32, Math.max(4, availableParallelism() * 2))
 const pageMetadataCache = new Map()
@@ -75,21 +75,15 @@ const parseDate = (value) => {
 	return Number.isNaN(date.valueOf()) ? null : date.toISOString()
 }
 
-// Markdown and standalone HTML share one walk and the same ignored directories.
-const walkPages = async (dir, files) => {
-	const entries = await readdir(dir, { withFileTypes: true })
-	const directories = []
-	for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-		if (isIgnoredEntry(entry.name)) continue
-		const path = join(dir, entry.name)
-		if (path === state.DIST_DIR || path === state.INTERMEDIATE_DIR) continue
-		if (entry.isDirectory() || (entry.isSymbolicLink() && (await stat(path)).isDirectory())) {
-			directories.push(path)
-		} else if (isPageFile(entry.name)) {
-			files.push(path)
+export const collectPageSources = async (root, include = isPageFile, ignore = isIgnoredEntry) => {
+	const files = []
+	await walkFiles(root, {
+		ignore: ({ name, path }) => ignore(name) || path === state.DIST_DIR || path === state.INTERMEDIATE_DIR,
+		onFile({ name, path }) {
+			if (include(name)) files.push(path)
 		}
-	}
-	for (const path of directories) await walkPages(path, files)
+	})
+	return files
 }
 
 export const buildPageEntry = async ({ path, pagesDir, source, refresh = false }) => {
@@ -154,8 +148,7 @@ export const buildPageEntry = async ({ path, pagesDir, source, refresh = false }
 
 const collectPagesFromDir = async (pagesDir, source, htmlByRoute) => {
 	if (!pagesDir || !existsSync(pagesDir)) return []
-	const files = []
-	await walkPages(pagesDir, files)
+	const files = await collectPageSources(pagesDir)
 	const markdown = []
 	for (const path of files) {
 		if (path.endsWith('.html')) {

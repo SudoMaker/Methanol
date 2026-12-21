@@ -33,17 +33,6 @@ import { normalizeBasePrefix } from './base.js'
 import { resolvePwaOptions } from './pwa.js'
 import defaultTheme from '../themes/default/index.js'
 
-const CONFIG_FILENAMES = [
-	'methanol.config.js',
-	'methanol.config.mjs',
-	'methanol.config.cjs',
-	'methanol.config.ts',
-	'methanol.config.jsx',
-	'methanol.config.mts',
-	'methanol.config.cts',
-	'methanol.config.tsx'
-]
-
 const resolveRootPath = (value) => {
 	if (!value) {
 		return state.PROJECT_ROOT
@@ -250,11 +239,6 @@ const loadConfigModule = async (filePath) => {
 	return import(`${pathToFileURL(filePath).href}?t=${Date.now()}`)
 }
 
-const resolveConfigPath = (value) => {
-	if (!value) return null
-	return isAbsolute(value) ? value : resolve(state.PROJECT_ROOT, value)
-}
-
 const buildConfigContext = (mode) => ({
 	mode,
 	root: state.PROJECT_ROOT,
@@ -289,32 +273,14 @@ const resolveTheme = async (themeValue, root) => {
 	throw new Error(`Theme not found: ${themeValue}`)
 }
 
-export const loadUserConfig = async (mode, configPath = null) => {
-	if (configPath) {
-		const filePath = resolveConfigPath(configPath)
-		if (!filePath || !existsSync(filePath)) {
-			throw new Error(`Config file not found: ${configPath}`)
-		}
-		const mod = await loadConfigModule(filePath)
-		const config = mod.default ?? mod
-		if (typeof config !== 'function') {
-			throw new Error(`Config must export a function: ${filePath}`)
-		}
-		return (await config(buildConfigContext(mode))) || {}
-	}
-	for (const name of CONFIG_FILENAMES) {
-		const filePath = resolve(state.PROJECT_ROOT, name)
-		if (!existsSync(filePath)) {
-			continue
-		}
-		const mod = await loadConfigModule(filePath)
-		const config = mod.default ?? mod
-		if (typeof config !== 'function') {
-			throw new Error(`Config must export a function: ${filePath}`)
-		}
-		return (await config(buildConfigContext(mode))) || {}
-	}
-	return {}
+export const loadUserConfig = async (mode, configPath = cli.CLI_CONFIG_PATH) => {
+	if (!configPath) return {}
+	const filePath = resolve(state.PROJECT_ROOT, configPath)
+	if (!existsSync(filePath)) throw new Error(`Config file not found: ${configPath}`)
+	const mod = await loadConfigModule(filePath)
+	const config = mod.default ?? mod
+	if (typeof config !== 'function') throw new Error(`Config must export a function: ${filePath}`)
+	return (await config(buildConfigContext(mode))) || {}
 }
 
 export const applyConfig = async (config, mode) => {

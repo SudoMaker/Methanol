@@ -34,7 +34,8 @@ export const requestPath = (url, prefix) => {
 	}
 }
 
-export const isIgnoredEntry = (name) => name.startsWith('.') || name.startsWith('_')
+export const isIgnoredSource = name => name === 'node_modules' || name.startsWith('.')
+export const isIgnoredEntry = name => isIgnoredSource(name) || name.startsWith('_')
 export const isPageFile = (name) => ['.md', '.mdx', '.html'].includes(posix.extname(name))
 
 export const routeFromRelativePath = (relativePath) => {

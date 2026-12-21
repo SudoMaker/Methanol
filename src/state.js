@@ -18,12 +18,12 @@
  * under the License.
  */
 
+import { existsSync } from 'node:fs'
 import { resolve } from 'path'
 import yargs from 'yargs/yargs'
 import { hideBin } from 'yargs/helpers'
 import pkg from '../package.json' with { type: 'json' }
 
-const PROJECT_ROOT = resolve('.')
 export const hostingTargets = ['cloudflare-pages', 'netlify', 'vercel', 'nginx', 'caddy', 'apache']
 
 const withCommonOptions = (y) =>
@@ -207,6 +207,22 @@ const rawOutput = argv.output || null
 const normalizedInput = isServeCommand && rawInput && !rawOutput ? null : rawInput
 const normalizedOutput = isServeCommand && rawInput && !rawOutput ? rawInput : rawOutput
 
+const findConfig = root => {
+	for (const ext of ['js', 'mjs', 'cjs', 'ts', 'jsx', 'mts', 'cts', 'tsx']) {
+		const file = resolve(root, 'methanol.config.' + ext)
+		if (existsSync(file)) return file
+	}
+}
+
+// A repository can contain a complete site in docs/. Only use it when the
+// usual fallback would otherwise treat that entire project as page content.
+let PROJECT_ROOT = resolve('.')
+let configPath = argv.config || findConfig(PROJECT_ROOT)
+if (!configPath && !normalizedInput && !existsSync('pages') && existsSync('docs/pages')) {
+	configPath = findConfig('docs')
+	if (configPath) PROJECT_ROOT = resolve('docs')
+}
+
 export const cli = {
 	argv,
 	version: pkg.version,
@@ -220,7 +236,7 @@ export const cli = {
 	CLI_COMPONENTS_DIR: argv.components || null,
 	CLI_ASSETS_DIR: argv.assets || null,
 	CLI_OUTPUT_DIR: normalizedOutput,
-	CLI_CONFIG_PATH: argv.config || null,
+	CLI_CONFIG_PATH: configPath,
 	CLI_SITE_NAME: argv['site-name'] || null,
 	CLI_OWNER: argv.owner || null,
 	CLI_CODE_HIGHLIGHTING: typeof argv.highlight === 'boolean' ? argv.highlight : null,

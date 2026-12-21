@@ -23,7 +23,7 @@ import { readFile } from 'fs/promises'
 import { resolve, dirname, extname, join, basename, relative } from 'path'
 import { containsPath, hashMd5 } from './files.js'
 import chokidar from 'chokidar'
-import fg from 'fast-glob'
+import picomatch from 'picomatch'
 import { state } from './state.js'
 import { resolveUserRsbuildConfig, resolveBasePrefix, withBase } from './config.js'
 import {
@@ -35,8 +35,8 @@ import {
 	isClientComponent,
 	COMPONENT_EXTENSIONS
 } from './components.js'
-import { buildPagesContext, buildPageEntry } from './pages.js'
-import { requestPath, routePathFromFile, routesForRequest, isIgnoredEntry } from './routes.js'
+import { buildPagesContext, buildPageEntry, collectPageSources } from './pages.js'
+import { requestPath, routePathFromFile, routesForRequest, isIgnoredEntry, isIgnoredSource } from './routes.js'
 import { compilePageMdx, renderHtml } from './mdx.js'
 import { DevErrorPage } from './templates/error-page.jsx'
 import { HTMLRenderer } from './renderer.js'
@@ -48,14 +48,7 @@ import { virtualModuleDir } from './client/virtual-module/assets.js'
 import { scanRenderedHtml, rewriteHtmlContent, createRewriteResources } from './html/worker-html.js'
 import { style } from './logger.js'
 
-const DEV_ENTRY_PATTERN = '**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx,css,svg,png,jpg,jpeg,gif,webp,avif,ico,woff,woff2,ttf,otf,eot,mp3,mp4,webm,wav,ogg,pdf}'
-const DEV_ENTRY_IGNORE = [
-	'**/node_modules/**',
-	'.methanol/entries/**',
-	'.methanol/html/**',
-	'.methanol/virtual/**',
-	'.methanol/assets-entry.js'
-]
+const isDevEntry = picomatch('*.{js,mjs,cjs,ts,mts,cts,jsx,tsx,css,svg,png,jpg,jpeg,gif,webp,avif,ico,woff,woff2,ttf,otf,eot,mp3,mp4,webm,wav,ogg,pdf}')
 
 const entryNameFor = (value) => `source-${hashMd5(value).slice(0, 12)}`
 
@@ -88,12 +81,8 @@ const collectDevEntries = async () => {
 	}
 	for (const { root, prefix } of roots) {
 		if (!root || !existsSync(root)) continue
-		const files = await fg(DEV_ENTRY_PATTERN, {
-			cwd: root,
-			absolute: true,
-			onlyFiles: true,
-			ignore: DEV_ENTRY_IGNORE
-		})
+		// Assets under _scripts are private to the site but still need bundling.
+		const files = await collectPageSources(root, isDevEntry, isIgnoredSource)
 		for (const path of files.sort()) {
 			const relPath = relative(root, path).replace(/\\/g, '/')
 			const publicPath = `${prefix || ''}/${relPath}`.replace(/\/+/g, '/')

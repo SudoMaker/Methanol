@@ -18,7 +18,8 @@
  * under the License.
  */
 
-import { isAbsolute, relative, sep } from 'node:path'
+import { readdir, realpath, stat } from 'node:fs/promises'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import { createHash } from 'node:crypto'
 
 export const containsPath = (parent, child) => {
@@ -29,6 +30,44 @@ export const containsPath = (parent, child) => {
 
 export const hashMd5 = (value) =>
 	createHash('md5').update(value).digest('hex')
+
+// Keep the logical path for every alias. Only active ancestors share an
+// identity, so two links to the same directory can publish different URLs.
+export async function walkFiles(root, { ignore, onDirectory, onFile }) {
+	const ancestors = new Set()
+	const walk = async (dir, physicalDir, relativeDir) => {
+		if (ancestors.has(physicalDir)) return
+		ancestors.add(physicalDir)
+		if (onDirectory) await onDirectory(relativeDir)
+		const entries = await readdir(dir, { withFileTypes: true })
+		const directories = []
+		for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+			const { name } = entry
+			const path = join(dir, name)
+			const relativePath = relativeDir ? relativeDir + '/' + name : name
+			const file = { name, path, relativePath }
+			if (ignore?.(file)) continue
+			let info = entry
+			let target
+			if (entry.isSymbolicLink()) {
+				try {
+					// Staged public files are usually links. Only directories
+					// need a canonical path for cycle detection.
+					info = await stat(path)
+					if (info.isDirectory()) target = await realpath(path)
+				} catch (error) {
+					if (error.code === 'ELOOP' || error.code === 'ENOENT') continue
+					throw error
+				}
+			}
+			if (info.isDirectory()) directories.push([path, target || join(physicalDir, name), relativePath])
+			else if (info.isFile()) await onFile(file)
+		}
+		for (const child of directories) await walk(...child)
+		ancestors.delete(physicalDir)
+	}
+	await walk(root, await realpath(root), '')
+}
 
 export const mapConcurrent = async (items, limit, mapper) => {
 	const results = new Array(items.length)

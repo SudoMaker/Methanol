@@ -18,5 +18,10 @@
  * under the License.
  */
 
-import './register-loader.js'
-import('./main.js')
+import { state } from './state.js'
+
+// Resolve project dependencies, worker paths and deployment tools from the
+// same directory as a direct invocation inside the site.
+if (state.PROJECT_ROOT !== process.cwd()) process.chdir(state.PROJECT_ROOT)
+await import('./register-loader.js')
+await import('./main.js')

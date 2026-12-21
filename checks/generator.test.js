@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { compile } from '@mdx-js/mdx'
 import '../src/register-loader.js'
@@ -8,6 +10,7 @@ import { linkResolve } from '../src/rehype-plugins/link-resolve.js'
 import { state } from '../src/state.js'
 
 const { createPagesContextFromPages } = await import('../src/page-context.js')
+const { buildPagesContext } = await import('../src/pages.js')
 const { compilePageMdx } = await import('../src/mdx.js')
 const { readCompiledMdxCache } = await import('../src/mdx-cache.js')
 const { scanRenderedHtml, createRewriteResources, rewriteHtmlContent } = await import('../src/html/worker-html.js')
@@ -29,6 +32,58 @@ test('page routes and request aliases agree on the emitted file', () => {
 	for (const name of ['.methanol/html/index.html', '_drafts/example.md', 'other/_hidden.mdx', '../pages2/page.md', 'image.png']) {
 		assert.equal(routePathFromFile(resolve(root, name), root), null)
 	}
+})
+
+test('a nested docs site takes precedence over the bare docs content fallback only', async t => {
+	const root = await mkdtemp(resolve('checks/.site-'))
+	t.after(() => rm(root, { recursive: true, force: true }))
+	const docs = resolve(root, 'docs')
+	await mkdir(resolve(docs, 'pages'), { recursive: true })
+	const script = `import { state } from '${new URL('../src/state.js', import.meta.url).href}'
+		import { relative } from 'node:path'
+		console.log(relative(process.cwd(), state.PROJECT_ROOT))`
+	const project = (...args) => execFileSync(process.execPath,
+		['--input-type=module', '-e', script, '--', 'methanol', 'build', ...args],
+		{ cwd: root, encoding: 'utf8' }).trim()
+	assert.equal(project(), '')
+	await writeFile(resolve(docs, 'methanol.config.mts'), 'export default () => ({})')
+	assert.equal(project(), 'docs')
+	assert.equal(project('--input', 'docs'), '')
+	assert.equal(project('--config', 'custom.js'), '')
+	await mkdir(resolve(root, 'pages'))
+	assert.equal(project(), '')
+	await rm(resolve(root, 'pages'), { recursive: true })
+	await writeFile(resolve(root, 'methanol.config.js'), 'export default () => ({})')
+	assert.equal(project(), '')
+})
+
+test('page discovery skips dependencies and cycles but keeps sibling aliases', async t => {
+	const previous = { ...state }
+	const root = await mkdtemp(resolve('checks/.pages-'))
+	t.after(() => Object.assign(state, previous))
+	t.after(() => rm(root, { recursive: true, force: true }))
+	const pages = resolve(root, 'docs')
+	const shared = resolve(root, 'shared')
+	Object.assign(state, { PAGES_DIR: pages, THEME_PAGES_DIR: null })
+	await mkdir(resolve(pages, 'node_modules'), { recursive: true })
+	await mkdir(shared)
+	await writeFile(resolve(pages, 'index.md'), '# Home')
+	await writeFile(resolve(shared, 'guide.mdx'), '# Guide')
+	await writeFile(resolve(shared, 'demo.html'), '<h1>Demo</h1>')
+	await writeFile(resolve(pages, 'node_modules/README.md'), '# Dependency')
+	await symlink(root, resolve(pages, 'node_modules/project'), 'junction')
+	await symlink(pages, resolve(shared, 'back'), 'junction')
+	for (const alias of ['first', 'second']) await symlink(shared, resolve(pages, alias), 'junction')
+	if (process.platform !== 'win32') {
+		await symlink('self', resolve(pages, 'self'))
+		await symlink('index.md', resolve(pages, 'home.md'))
+	}
+	const { pagesAll, htmlByRoute } = await buildPagesContext()
+	const routes = ['/', '/first/guide', '/second/guide']
+	if (process.platform !== 'win32') routes.push('/home')
+	assert.deepEqual(pagesAll.map(page => page.routePath).sort(), routes.sort())
+	assert.deepEqual([...htmlByRoute.keys()], ['/first/demo', '/second/demo'])
+	assert.equal(routePathFromFile(resolve(pages, 'node_modules/README.md'), pages), null)
 })
 
 test('preview and development strip only a complete base and preserve encoded page names', () => {
