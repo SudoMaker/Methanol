@@ -171,7 +171,9 @@ npx methanol deploy --hosting netlify --project my-docs --dry-run
 npx methanol deploy --hosting caddy --target docs@example.org:/srv/docs/ --dry-run
 ```
 
-`deploy` runs the production build and then invokes the installed deployment tool. `--dry-run` completes the build and prints the upload command without running it. In 0.2.1, passing `--dry-run=1` or placing the flag after `--` can start a real upload.
+`deploy` runs the production build and then invokes the installed deployment tool. Use `--dry-run` without a value to build the site and print the upload command. Check the destination, then omit the flag to upload.
+
+If you use 0.2.1, [upgrade to 0.2.2](CHANGELOG.md) before deploying. In 0.2.1, passing `--dry-run=1` or placing the flag after `--` can start a real upload.
 
 Build hooks run even on a dry run. Check `isBuild` to handle both `build` and `deploy`, or `isDeploy` to handle only `deploy`.
 

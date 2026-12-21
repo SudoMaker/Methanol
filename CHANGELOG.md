@@ -1,9 +1,9 @@
 # Methanol release notes
 
-## Unreleased
+## 0.2.2
 
-- `methanol deploy` rejects invalid or negated dry-run flags and unexpected arguments after `--` before building the site.
-- `methanol --version` reports Methanol’s version even when the package manager installs Yargs outside the Methanol directory.
+- `methanol deploy` now stops before building or uploading if you pass an invalid dry-run value, negate the flag, or put arguments after `--`. In 0.2.1, inputs such as `--dry-run=1` and `-- --dry-run` could trigger an upload. Use `methanol deploy --dry-run` to preview a deployment.
+- `methanol --version` and the build banner now read the same package metadata. This fixes `unknown` or an incorrect version in projects that use pnpm or share CLI dependencies.
 
 ## 0.2.1
 
