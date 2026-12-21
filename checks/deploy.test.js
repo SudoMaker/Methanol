@@ -72,3 +72,19 @@ test('deploy rejects ambiguous destinations, mistyped dry runs and failed comman
 	runDeployment(command, true)
 	assert.throws(() => runDeployment(command, false), /exited with 7/)
 })
+
+test('deploy rejects false or ignored dry-run flags before loading a site', () => {
+	// Exercise the actual argument parser without starting a build or an uploader.
+	const script = `import { cli } from './src/state.js'
+		console.log(JSON.stringify([cli.command, cli.argv['dry-run']]))`
+	const parse = (...args) => spawnSync(process.execPath,
+		['--input-type=module', '-e', script, '--', 'methanol', ...args], { encoding: 'utf8' })
+	for (const args of [['--dry-run=1'], ['--dry-run=yes'], ['--dry-run', 'false'], ['--no-dry-run'], ['--', '--dry-run']]) {
+		const result = parse('deploy', ...args)
+		assert.notEqual(result.status, 0)
+		assert.match(result.stderr, /Use --dry-run|Put deployment options before --/)
+	}
+	assert.deepEqual(JSON.parse(parse('--', 'deploy', '--dry-run').stdout), [null, null])
+	assert.deepEqual(JSON.parse(parse('deploy', 'pages', 'dist', '--dry-run').stdout), ['deploy', true])
+	assert.deepEqual(JSON.parse(parse('deploy', 'pages', 'dist').stdout), ['deploy', null])
+})

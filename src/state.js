@@ -21,6 +21,7 @@
 import { resolve } from 'path'
 import yargs from 'yargs/yargs'
 import { hideBin } from 'yargs/helpers'
+import pkg from '../package.json' with { type: 'json' }
 
 const PROJECT_ROOT = resolve('.')
 export const hostingTargets = ['cloudflare-pages', 'netlify', 'vercel', 'nginx', 'caddy', 'apache']
@@ -172,16 +173,26 @@ const withBuildOptions = y => withCommonOptions(y)
 
 const parser = yargs(hideBin(process.argv))
 	.scriptName('methanol')
+	.version(pkg.version)
+	// Keep tokens after -- out of the command name, even before a subcommand is selected.
+	.parserConfiguration({ 'populate--': true })
 	.usage('Usage: $0 <command> [options]')
 	.command('dev [input]', 'Start the Methanol dev server', withCommonOptions)
 	.command('build [input] [output]', 'Build the static site', withBuildOptions)
 	.command('deploy [input] [output]', 'Build and deploy the site', y => withBuildOptions(y)
-		.parserConfiguration({ 'camel-case-expansion': false })
+		.parserConfiguration({ 'camel-case-expansion': false, 'populate--': true })
 		.option('project', { type: 'string', requiresArg: true, describe: 'Cloudflare Pages, Netlify or Vercel project' })
 		.option('branch', { type: 'string', requiresArg: true, describe: 'Cloudflare Pages deployment branch' })
 		.option('prod', { type: 'boolean', describe: 'Publish to production on Netlify or Vercel' })
 		.option('target', { type: 'string', requiresArg: true, describe: 'Rsync destination for a self-hosted server' })
 		.option('dry-run', { type: 'boolean', describe: 'Build and show the deployment command without uploading' })
+		.check(args => {
+			// Yargs coerces unrecognized boolean values to false and leaves
+			// arguments after -- unparsed. Neither should authorize an upload.
+			if (args['dry-run'] === false) return 'Use --dry-run without a value or omit it to deploy.'
+			if (args['--']?.length) return 'Put deployment options before --.'
+			return true
+		})
 		.strict())
 	.command('serve [input] [output]', 'Serve the production build', withCommonOptions)
 	.command('preview [input] [output]', false, withCommonOptions)
@@ -198,6 +209,7 @@ const normalizedOutput = isServeCommand && rawInput && !rawOutput ? rawInput : r
 
 export const cli = {
 	argv,
+	version: pkg.version,
 	command: parsedCommand,
 	showHelp: () => parser.showHelp(),
 	CLI_INTERMEDIATE_DIR: argv['intermediate-dir'] || null,

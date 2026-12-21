@@ -1,5 +1,10 @@
 # Methanol release notes
 
+## Unreleased
+
+- `methanol deploy` rejects invalid or negated dry-run flags and unexpected arguments after `--` before building the site.
+- `methanol --version` reports Methanol’s version even when the package manager installs Yargs outside the Methanol directory.
+
 ## 0.2.1
 
 ### Upgrading from 0.2.0

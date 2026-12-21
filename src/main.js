@@ -30,12 +30,8 @@ import { style, logger } from './logger.js'
 
 const printBanner = async () => {
 	try {
-		const pkgUrl = new URL('../package.json', import.meta.url)
-		const raw = await readFile(pkgUrl, 'utf-8')
-		const pkg = JSON.parse(raw)
-		const version = `v${pkg.version}`
 		const isTty = Boolean(process.stdout && process.stdout.isTTY)
-		const label = `Methanol ${version}`.trim()
+		const label = `Methanol v${cli.version}`
 		if (isTty) {
 			const bannerUrl = new URL('../banner.txt', import.meta.url)
 			const banner = await readFile(bannerUrl, 'utf-8')
