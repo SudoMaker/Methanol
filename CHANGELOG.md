@@ -1,11 +1,11 @@
 # Methanol release notes
 
-## Unreleased
+## 0.2.4
 
-- Publish section-level `llms.txt` indexes and Markdown copies of documentation with `llms: true` or `methanol build --llms`.
-- Markdown exports reuse rendered MDX components. Wrap interactive examples in `MarkdownFallback` to provide a text version.
+- Set `llms: true` or run `methanol build --llms` to publish Markdown copies and section-level `llms.txt` indexes in static, hybrid and app builds. Themes using `ExtraHead` link to the current page’s Markdown and nearest index. Exports are off by default.
+- Markdown exports reuse the HTML that MDX components render during the build. Wrap interactive examples in `MarkdownFallback` to supply a text version. Use `llms: false` in frontmatter to exclude a page or an entire section at its index.
 - Run `methanol check` to find Markdown and MDX compilation errors, broken page links and missing anchors. Add `--json` for structured diagnostics.
-- Added `cloudflare-workers` for Workers Static Assets. Methanol uses `cf` for previews and `--prod` for production. Existing `cloudflare-pages` projects continue to use Wrangler.
+- Choose `cloudflare-workers` for Workers Static Assets. With this preset, `methanol deploy` uses `cf` to create a preview by default. Pass `--prod` to publish to production. Existing `cloudflare-pages` projects continue to use Wrangler.
 
 ## 0.2.3
 

@@ -13,14 +13,17 @@ npm install --save-dev methanol
 npx methanol dev
 ```
 
-Create `pages/index.mdx` to replace the starter page. Build and preview the production output with these commands.
+Create `pages/index.mdx` to replace the starter page. Check the source and links, then build and preview the site.
 
 ```bash
+npx methanol check
 npx methanol build
 npx methanol serve
 ```
 
-For search, install `pagefind` as a development dependency in the site and enable `pagefind` in the config. From a Methanol source checkout, use `node bin/methanol.js [dev|build|serve|deploy]`.
+For search, install `pagefind` as a development dependency in the site and enable `pagefind` in the config. To publish [Markdown and `llms.txt` indexes](#documentation-for-agents), use `npx methanol build --llms`.
+
+From a Methanol source checkout, use `node bin/methanol.js [dev|check|build|serve|deploy]`.
 
 ## Project layout
 
